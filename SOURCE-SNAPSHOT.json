@@ -8,8 +8,9 @@
     ".gitattributes"
   ],
   "published_overrides_sha256": {
-    "docs/SERVER_DEPLOYMENT.md": "202b4fb3f6784656a5346d8a5115a6e1579a380fbaff8c0dd428d7c97e40de57",
-    "docs/STARTUP.md": "704914e9bf52a85492edb2412b6f2ae1992cfa15e58824771ba900c8505fc7a8",
+    "docs/OPERATIONS.md": "ca15573442c41518658b8eb3f3b1a59413145b5cd9e44a7e244469c6c41dacb0",
+    "docs/SERVER_DEPLOYMENT.md": "142cc7cba1a69d19ff16fb613b0a2f81e84f5ced712a1f7a1121a3514e679793",
+    "docs/STARTUP.md": "fa07d5dd3a9a3068023e0c25617c85694acccdfb4b71c43b6621b58675c5eaed",
     "tunnel.sh": "37aca0ae716152b89f48a14ef251f128da3d0e080f917b1056b24dc62c9596c5"
   },
   "sha256": {
