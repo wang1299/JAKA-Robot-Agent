@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+"""Independent, operator-triggered RGB-D and pose acquisition for the Pi."""
+
+import argparse
+import base64
+from collections import OrderedDict, deque
+from contextlib import ExitStack
+from ipaddress import IPv4Address, IPv4Interface
+import json
+import multiprocessing
+import os
+import re
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+from urllib.request import ProxyHandler, build_opener
+
+from step_session import Dataset, MEDIA, chassis_pose, read_status
+from agent_interlock import PROBE_PATH
+from mapping_workspace import MappingWorkspace
+from workspace_chassis import WorkspaceControl, WorkspaceDriver
+
+
+HERE = Path(__file__).resolve().parent
+CAMERA_SERIAL = "AY8V74300DG"
+
+
+def camera_ports():
+    """Find the physical USB device and its video endpoints without opening them."""
+    for usb in Path("/sys/bus/usb/devices").glob("*"):
+        try:
+            if (usb / "serial").read_text().strip() != CAMERA_SERIAL:
+                continue
+            bus, device = (int((usb / name).read_text()) for name in ("busnum", "devnum"))
+        except (OSError, ValueError):
+            continue
+        ports = {f"/dev/bus/usb/{bus:03d}/{device:03d}"}
+        for entry in Path("/sys/class/video4linux").glob("video*"):
+            if usb.resolve() in entry.resolve().parents:
+                ports.add(f"/dev/{entry.name}")
+        return ports
+    return set()
+
+
+def check_camera_available():
+    ports = camera_ports()
+    if not ports:
+        raise RuntimeError(f"树莓派未识别到头部相机 {CAMERA_SERIAL}")
+    for proc in Path("/proc").glob("[0-9]*"):
+        if proc.name == str(os.getpid()):
+            continue
+        try:
+            for fd in (proc / "fd").iterdir():
+                try:
+                    if os.readlink(fd) in ports:
+                        raise RuntimeError(f"头部相机正在被进程 {proc.name} 使用，请先关闭占用相机的程序")
+                except FileNotFoundError:
+                    continue
+        except (PermissionError, FileNotFoundError):
+            continue
+
+
+def depth_preview(depth):
+    import cv2
+    import numpy as np
+
+    indices = np.clip((4000.0 - depth.astype(np.float32)) * (255.0 / 3700.0), 0, 255).astype(np.uint8)
+    preview = cv2.applyColorMap(indices, cv2.COLORMAP_TURBO)
+    preview[depth == 0] = 0
+    return preview
+
+
+class PreviewFrames:
+    """Keep each viewer's displayed exposure while its next preview is in transit."""
+    def __init__(self, dataset):
+        self.dataset = dataset
+        self.frames = deque(maxlen=5)
+        self.views = OrderedDict()
+        self.saved = deque(maxlen=16)
+
+    def add(self, packet, view=None, displayed=None):
+        key = secrets.token_hex(12)
+        if view is None:
+            self.frames.append((key, packet))  # Older preview clients have no acknowledgement.
+        else:
+            previous = self.views.pop(view, {})
+            retained = {displayed: previous[displayed]} if displayed in previous else {}
+            retained[key] = packet
+            self.views[view] = retained
+            if len(self.views) > 8:
+                self.views.popitem(last=False)
+        return key
+
+    def save(self, key):
+        import cv2
+
+        for saved_key, row in self.saved:
+            if key == saved_key:
+                return row
+        packet = next((p for k, p in self.frames if k == key), None)
+        if packet is None:
+            packet = next((frames[key] for frames in self.views.values() if key in frames), None)
+        if packet is None:
+            raise ValueError("未找到这张预览的原始 RGB-D 数据，请重新取景")
+        metadata = {k: v for k, v in packet.items() if k not in ("color", "depth")}
+        with tempfile.TemporaryDirectory(prefix=".photo-", dir=self.dataset.root) as folder:
+            work = Path(folder)
+            for name, image, options in (
+                ("rgb.jpg", packet["color"], [cv2.IMWRITE_JPEG_QUALITY, 80]),
+                ("depth.png", packet["depth"], [cv2.IMWRITE_PNG_COMPRESSION, 1]),
+                ("preview.jpg", depth_preview(packet["depth"]), [cv2.IMWRITE_JPEG_QUALITY, 85]),
+            ):
+                if not cv2.imwrite(str(work / name), image, options):
+                    raise OSError(f"无法写入 {name}")
+            row = self.dataset.save(work, metadata, exposure_timestamp=packet["rgb_timestamp"])
+        self.saved.append((key, row))
+        return row
+
+
+def capture_rgbd_packet(camera):
+    acquired = camera.acquire_mapping_frames(min_timestamp=time.time() - .20, timeout_seconds=.8)
+    packet = camera.decode_mapping_frames(acquired)
+    packet["sdk_depth_scale_mm"] = float(acquired["frames"].get_depth_frame().get_depth_scale())
+    return packet
+
+
+def associate_rgbd_packet(packet, history, capture_mode, *, timeout=None):
+    from map_update_common import HEAD_RGBD_PROFILE, INITIAL_EXTRINSIC, camera_pose
+    from robot_capture_timing import validate_timing
+
+    packet = packet.copy()
+    note = ""
+    try:
+        if packet["camera_serial"] != CAMERA_SERIAL or not packet["depth"].any():
+            raise ValueError("相机或深度帧无效")
+        options = {} if timeout is None else {"timeout": timeout}
+        packet.update(history.associate(packet["rgb_timestamp"], packet["depth_timestamp"], **options))
+        validate_timing(packet, contract_version=4)
+        packet.update(schema="standalone-rgbd-v1", capture_mode=capture_mode,
+                      calibration_profile_id=HEAD_RGBD_PROFILE, t_camera_to_body=INITIAL_EXTRINSIC,
+                      pose_4x4=camera_pose(packet["chassis_xyz"], INITIAL_EXTRINSIC))
+    except ValueError as exc:
+        note = f"当前帧不能保存：{exc}"
+    return packet, note
+
+
+def preview_jpeg(packet, size=(640, 400), quality=80):
+    import cv2
+
+    color = cv2.resize(packet["color"], size, interpolation=cv2.INTER_AREA)
+    depth = cv2.resize(depth_preview(packet["depth"]), size, interpolation=cv2.INTER_NEAREST)
+    ok, jpg = cv2.imencode(".jpg", cv2.hconcat([color, depth]), [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise RuntimeError("无法生成实时预览")
+    return jpg.tobytes()
+
+
+def preview_frame(camera, history, frames, view=None, displayed=None,
+                  capture_mode="external_drive_photo"):
+    packet, note = associate_rgbd_packet(capture_rgbd_packet(camera), history, capture_mode)
+    key = frames.add(packet, view, displayed) if not note else ""
+    return {"jpeg": preview_jpeg(packet), "key": key, "note": note, "timestamp": packet["rgb_timestamp"]}
+
+
+def camera_worker(pipe, root, chassis_url):
+    """Release idle hardware without discarding frames still displayed in browsers."""
+    camera = history = None
+    sensors = ExitStack()
+    try:
+        from example_capture_infer import ColorDepthCamera, FrameUnavailable
+        from robot_capture_timing import PoseHistory
+
+        opener = build_opener(ProxyHandler({}))
+
+        def measured_pose():
+            xyz, stamp = chassis_pose(read_status(opener, chassis_url))
+            return list(xyz), stamp, "robot_status_ts_interpolation"
+
+        frames = PreviewFrames(Dataset(root))
+        while True:
+            if camera is not None and not pipe.poll(12):
+                sensors.close()
+                camera = history = None
+            request = pipe.recv()
+            if request is None:
+                break
+            try:
+                op, key = request
+                if op in ("preview", "sample"):
+                    if camera is None:
+                        check_camera_available()
+                        with ExitStack() as opening:
+                            device = ColorDepthCamera(serial=CAMERA_SERIAL, strict_serial=True)
+                            opening.callback(device.close)
+                            poses = PoseHistory(measured_pose)
+                            poses.start()
+                            opening.callback(poses.stop)
+                            sensors = opening.pop_all()
+                            camera, history = device, poses
+                    if op == "sample":
+                        result = preview_frame(camera, history, frames, capture_mode="mapping_workspace")
+                        if not result["key"]:
+                            raise ValueError(result["note"] or "当前帧缺少有效位姿")
+                        frames.save(result["key"])
+                    else:
+                        view, displayed = key or (None, None)
+                        result = preview_frame(camera, history, frames, view, displayed)
+                elif op == "photo":
+                    result = frames.save(key)
+                else:
+                    raise ValueError("未知采集操作")
+            except (FrameUnavailable, ValueError, OSError, RuntimeError) as exc:
+                result = {"error": str(exc)}
+            pipe.send(result)
+    except (EOFError, BrokenPipeError):
+        pass
+    except Exception as exc:
+        try:
+            pipe.send({"error": str(exc)})
+        except (EOFError, BrokenPipeError):
+            pass
+    finally:
+        try:
+            sensors.close()
+        finally:
+            pipe.close()
+
+
+class Collector:
+    def __init__(self, dataset, chassis_url, shared_pose_url=None):
+        self.dataset, self.chassis_url = dataset, chassis_url
+        self.shared_pose_url = shared_pose_url
+        self.token = secrets.token_urlsafe(24)
+        self.lock = threading.Lock()
+        self.process = self.pipe = None
+        self.owner = None
+        self.camera_dataset = dataset
+
+    def claim_camera(self, owner, dataset):
+        with self.lock:
+            if self.owner is not None:
+                raise RuntimeError("相机已被建图任务使用")
+            self.close_camera()
+            self.owner, self.camera_dataset = owner, dataset
+
+    def release_camera(self, owner):
+        with self.lock:
+            if self.owner == owner:
+                self.close_camera()
+                self.owner, self.camera_dataset = None, self.dataset
+
+    def close_camera(self):
+        if self.pipe is not None:
+            self.pipe.close()
+        if self.process is not None:
+            self.process.join(timeout=1)
+            if self.process.is_alive():
+                self.process.terminate()
+                self.process.join(timeout=2)
+            if self.process.is_alive():
+                self.process.kill()
+                self.process.join()
+            self.process.close()
+        self.pipe = self.process = None
+
+    def clear_records(self, revision):
+        with self.lock:
+            if self.owner is not None:
+                raise ValueError("请先结束建图采集")
+            rows, current, pending = self.dataset.clear_snapshot()
+            if revision != current:
+                raise ValueError("采集记录已变化，请查看最新组数后重新确认")
+            # No earlier preview key or cached successful save may outlive a clear.
+            self.close_camera()
+            self.dataset.delete_confirmed_rows(rows, pending)
+            return len(rows)
+
+    def request(self, op, key=None, *, owner=None):
+        with self.lock:
+            if self.owner != owner:
+                raise RuntimeError("相机已被建图任务使用")
+            if self.process is None or not self.process.is_alive():
+                self.close_camera()
+                if op not in ("preview", "sample"):
+                    raise ValueError("实时预览已结束，请重新取景")
+                ctx = multiprocessing.get_context("spawn")
+                self.pipe, child = ctx.Pipe()
+                pose_url = (self.shared_pose_url if owner and self.shared_pose_url
+                            else self.chassis_url)
+                self.process = ctx.Process(target=camera_worker,
+                    args=(child, self.camera_dataset.root, pose_url), daemon=True)
+                self.process.start()
+                child.close()
+            try:
+                self.pipe.send((op, key))
+                if not self.pipe.poll(25):
+                    raise TimeoutError("相机响应超时，请检查采集记录后再试")
+                result = self.pipe.recv()
+            except (EOFError, OSError) as exc:
+                self.close_camera()
+                raise RuntimeError(f"相机连接已中断：{exc}") from exc
+            if "error" in result:
+                raise RuntimeError(result["error"])
+            return result
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 12
+
+    def log_request(self, code="-", size="-"):
+        quiet = {"/api/preview", "/api/mapping/state", "/api/mapping/chassis",
+                 "/api/mapping/shared-pose", "/api/mapping/drive/command", "/api/mapping/camera/live",
+                 "/api/mapping/telemetry"}
+        if (self.path in quiet or self.path.startswith("/api/mapping/grid/")) and code == 200:
+            return
+        super().log_request(code, size)
+
+    def send_data(self, data, mime, *, status=200, headers=None):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_json(self, data, *, status=200):
+        self.send_data(json.dumps(data, ensure_ascii=False, allow_nan=False).encode(),
+                       "application/json; charset=utf-8", status=status)
+
+    def allow_request(self, path):
+        host = self.headers.get("Host", "")
+        lan = self.server.lan
+        if lan is not None:
+            expected_host = f"{lan.ip}:{self.server.server_port}"
+            if host != expected_host or IPv4Address(self.client_address[0]) not in lan.network:
+                self.send_json({"error": "请通过机器人局域网地址访问"}, status=403)
+                return False
+            origin = self.headers.get("Origin")
+            if self.command == "POST" and origin is not None and origin != f"http://{expected_host}":
+                self.send_json({"error": "请在建图工作台内操作"}, status=403)
+                return False
+            if path != "/" and path != "/mapping" and not path.startswith(("/mapping.", "/mapping-", "/api/mapping/")):
+                self.send_json({"error": "此端口只提供建图工作台"}, status=404)
+                return False
+            scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
+            if scheme.lower() == "basic" and secrets.compare_digest(supplied.encode(), self.server.lan_auth):
+                return True
+            self.send_data(b"JAKA Mapping sign-in required", "text/plain; charset=utf-8", status=401,
+                           headers={"WWW-Authenticate": 'Basic realm="JAKA Mapping", charset="UTF-8"'})
+            return False
+        host = host.split(":", 1)[0]
+        if host in ("localhost", "127.0.0.1"):
+            return True
+        self.send_json({"error": "请通过本机或 SSH 转发访问"}, status=403)
+        return False
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if not self.allow_request(path):
+            return
+        if self.server.lan is not None and path == "/":
+            self.send_data(b"", "text/plain", status=302, headers={"Location": "/mapping"})
+            return
+        if self.server.control_only and path not in (
+            "/api/mapping/state", "/api/mapping/chassis", "/api/mapping/shared-pose",
+        ):
+            self.send_json({"error": "此端口用于底盘遥控"}, status=404)
+            return
+        session = self.server.collector
+        dataset = session.dataset
+        assets = {
+            "/mapping": ("mapping.html", "text/html; charset=utf-8"),
+            "/mapping.css": ("mapping.css", "text/css; charset=utf-8"),
+            "/mapping.js": ("mapping.js", "application/javascript; charset=utf-8"),
+            "/mapping-drive.js": ("mapping-drive.js", "application/javascript; charset=utf-8"),
+            "/mapping-review.js": ("mapping-review.js", "application/javascript; charset=utf-8"),
+            "/mapping-annotations.js": ("mapping-annotations.js", "application/javascript; charset=utf-8"),
+            "/mapping-operations.js": ("mapping-operations.js", "application/javascript; charset=utf-8"),
+            "/mapping-rgbd.js": ("mapping-rgbd.js", "application/javascript; charset=utf-8"),
+        }
+        if path in assets:
+            file, mime = assets[path]
+            self.send_data((HERE / file).read_bytes(), mime)
+            return
+        mapping = self.server.mapping
+        if path == "/api/mapping/state":
+            self.send_json({**mapping.state(), "token": session.token})
+            return
+        if path == "/api/mapping/archives":
+            self.send_json({"batches": mapping.archives.list()})
+            return
+        if path == "/api/mapping/telemetry":
+            self.send_json({"telemetry": self.server.telemetry.read(),
+                            "map": self.server.navigation.current_summary()})
+            return
+        map_tool = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/(annotations|check|revised\.png)", path)
+        if map_tool:
+            batch, operation = map_tool.groups()
+            try:
+                if operation == "annotations":
+                    self.send_json(self.server.annotations.state(batch))
+                elif operation == "check":
+                    self.send_json(mapping.archives.check(batch))
+                else:
+                    self.send_data(mapping.archives.image_bytes(batch), "image/png",
+                                   headers={"Content-Disposition": f'attachment; filename="{batch}-review.png"'})
+            except (ValueError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=404)
+            return
+        archive = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})(/image\.png)?", path)
+        if archive:
+            try:
+                if archive[2]:
+                    self.send_data(mapping.archives.image_bytes(archive[1]), "image/png")
+                else:
+                    self.send_json(self.server.navigation.details(archive[1]))
+            except (ValueError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=404)
+            return
+        if path == "/api/mapping/chassis":
+            self.send_json(self.server.control.status_snapshot())
+            return
+        if path in ("/api/mapping/shared-pose", "/api/mapping/catalog"):
+            try:
+                control = self.server.control
+                if path.endswith("/shared-pose"):
+                    data = {"status": "OK", "results": control.capture_status()}
+                else:
+                    data = control.catalog()
+                self.send_json(data)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.send_json({"error": str(exc)}, status=503)
+            return
+        if path == "/api/mapping/preview":
+            image = mapping.preview()
+            if image is None:
+                self.send_json({"error": "尚未保存 RGB-D 图像"}, status=404)
+            else:
+                self.send_data(image, "image/jpeg")
+            return
+        if path == "/api/mapping/camera/live":
+            if not self.authorized():
+                return
+            try:
+                if not mapping.rgbd:
+                    raise RuntimeError("本工作台尚未连接树莓派相机")
+                self.send_data(mapping.rgbd.preview(), "image/jpeg")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except (RuntimeError, OSError, ValueError) as exc:
+                self.send_json({"error": str(exc)}, status=503)
+            return
+        video_file = re.fullmatch(r"/api/mapping/video/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/([0-9a-f]{12})/([a-z.]+)", path)
+        if video_file:
+            from workspace_rgbd import CAMERA_FILES
+
+            batch, clip, filename = video_file.groups()
+            try:
+                if filename not in CAMERA_FILES or not mapping.rgbd:
+                    raise FileNotFoundError("没有此录像文件")
+                with mapping.rgbd.file(batch, clip, filename) as source:
+                    size = int(source.headers["Content-Length"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", CAMERA_FILES[filename])
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Content-Disposition", f'attachment; filename="{batch}_{clip}_{filename}"')
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    shutil.copyfileobj(source, self.wfile)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except (RuntimeError, ValueError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=404)
+            return
+        grid = re.fullmatch(r"/api/mapping/grid/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/([0-9]{1,9})\.png", path)
+        if grid:
+            image = mapping.grid_preview(grid[1], int(grid[2]))
+            if image is None:
+                self.send_json({"error": "地图画面已经更新"}, status=404)
+            else:
+                self.send_data(image, "image/png")
+            return
+        download = re.fullmatch(r"/api/mapping/files/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/([a-z_.]+)", path)
+        if download:
+            file = mapping.file(*download.groups())
+            if file is None or not file.is_file():
+                self.send_json({"error": "没有此批次文件"}, status=404)
+                return
+            with file.open("rb") as stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", f'attachment; filename="{file.name}"')
+                self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                shutil.copyfileobj(stream, self.wfile)
+            return
+        if path == "/":
+            self.send_data((HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            return
+        if path == "/api/state":
+            busy = session.lock.locked()
+            with session.lock:
+                records, revision, pending = dataset.clear_snapshot()
+            rows = [] if pending else records
+            self.send_json({"camera_serial": CAMERA_SERIAL, "camera_connected": bool(camera_ports()),
+                            "busy": busy, "mode": "external_drive_photo", "clear_revision": revision,
+                            "clear_pending": pending, "clear_count": len(records),
+                            "token": session.token, "count": len(rows),
+                            "frames": [{key: row[key] for key in ("frame_id", "timestamp")}
+                                       for row in reversed(rows)]})
+            return
+        if path == "/metadata.jsonl" and self.send_image(dataset.metadata, "application/x-ndjson; charset=utf-8"):
+            return
+        if path == "/api/preview":
+            if not self.authorized():
+                return
+            view = self.headers.get("X-Preview-View")
+            displayed = self.headers.get("X-Displayed-Frame") or None
+            if ((view is not None and not re.fullmatch(r"[0-9a-f]{32}", view))
+                    or (displayed is not None and not re.fullmatch(r"[0-9a-f]{24}", displayed))):
+                self.send_json({"error": "预览标识无效"}, status=400)
+                return
+            try:
+                preview = session.request("preview", (view, displayed))
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.send_json({"error": str(exc)}, status=503)
+                return
+            self.send_data(preview["jpeg"], "image/jpeg", headers={
+                "X-Frame-Key": preview["key"], "X-Frame-Note": quote(preview["note"]),
+                "X-Frame-Time": str(preview["timestamp"])})
+            return
+        frame = re.fullmatch(r"/frame/([0-9]{8})/(rgb|depth|preview|details)", path)
+        if frame:
+            number, key = frame.groups()
+            row = next((item for item in dataset.rows() if item["frame_id"] == int(number)), None)
+            if row is not None and key == "details":
+                sample = dataset.evidence_for(row)
+                self.send_json({**sample, **row, "captured_at": sample.get("rgb_timestamp", sample.get("timestamp", row["timestamp"]))})
+                return
+            if row is not None and self.send_image(dataset.frame_path(row, key), MEDIA[key][2]):
+                return
+        self.send_json({"error": "没有这条记录"}, status=404)
+
+    def send_image(self, path, mime):
+        if path is None:
+            return False
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            return False
+        self.send_data(data, mime)
+        return True
+
+    def authorized(self):
+        if secrets.compare_digest(self.headers.get("X-Collector-Token", ""), self.server.collector.token):
+            return True
+        self.send_json({"error": "请刷新采集页面"}, status=403)
+        return False
+
+    def read_settings(self, limit=16384):
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= limit:
+            raise ValueError("缺少有效操作参数")
+        settings = json.loads(self.rfile.read(size))
+        if not isinstance(settings, dict):
+            raise ValueError("操作参数必须为 JSON 对象")
+        return settings
+
+    def do_POST(self):
+        if not self.allow_request(urlsplit(self.path).path):
+            return
+        if self.path in ("/api/mapping/drive/start", "/api/mapping/drive/command", "/api/mapping/drive/stop"):
+            if not self.authorized():
+                return
+            control = self.server.control
+            try:
+                if self.path.endswith("/start"):
+                    settings = self.read_settings() if self.headers.get("Content-Length", "0") != "0" else {}
+                    mode = settings.get("mode", "mapping")
+                    profile = (mode, settings.get("limits")) if mode == "custom" else (mode,)
+                    navigation = self.server.navigation
+                    if navigation is not None:
+                        with navigation.lock:
+                            if navigation.goal is not None:
+                                navigation.require_idle()
+                            result = control.start(*profile)
+                    else:
+                        result = control.start(*profile)
+                    self.send_json(result, status=201)
+                else:
+                    settings = self.read_settings()
+                    self.send_json(control.command(settings.get("token"), settings,
+                                                   stop=self.path.endswith("/stop")))
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        if self.server.control_only:
+            self.send_json({"error": "此端口用于底盘遥控"}, status=404)
+            return
+        if self.path == "/api/mapping/chassis/soft-stop":
+            if not self.authorized():
+                return
+            try:
+                self.send_json(self.server.navigation.soft_stop(self.read_settings().get("active")))
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        if self.path in ("/api/mapping/catalog/switch", "/api/mapping/catalog/copy"):
+            if not self.authorized():
+                return
+            try:
+                navigation = self.server.navigation
+                result = (navigation.switch_existing(self.read_settings()) if self.path.endswith("/switch")
+                          else navigation.copy_current())
+                self.send_json(result)
+            except (KeyError, ValueError, TypeError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        merge = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/merge", self.path)
+        if merge or self.path == "/api/mapping/catalog/import":
+            if not self.authorized():
+                return
+            from map_raster import import_png, merge_maps
+
+            try:
+                data = self.read_settings() if merge else self.read_settings(13 * 1024**2)
+                with self.server.navigation.lock:
+                    self.server.navigation._sealed_only()
+                    archive = self.server.mapping.archives
+                    result = merge_maps(archive, merge[1], data) if merge else import_png(archive, data)
+                self.send_json(result, status=201)
+            except (ValueError, TypeError, OSError, RuntimeError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        annotation = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/annotations", self.path)
+        if annotation:
+            if not self.authorized():
+                return
+            try:
+                batch, settings = annotation[1], self.read_settings()
+                navigation, editor = self.server.navigation, self.server.annotations
+                with navigation.lock:
+                    if settings.get("operation") in ("publish", "unpublish"):
+                        def write_native(entry, *, remove):
+                            return navigation.publish_annotation(batch, entry, remove=remove)
+
+                        result = editor.sync(batch, settings, write_native)
+                    else:
+                        result = editor.change(batch, settings)
+                self.send_json(result)
+            except (ValueError, OSError, RuntimeError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        if self.path in ("/api/mapping/video/start", "/api/mapping/video/stop"):
+            if not self.authorized():
+                return
+            try:
+                mapping = self.server.mapping
+                result = mapping.start_video() if self.path.endswith("/start") else mapping.stop_video()
+                self.send_json({"recording": result})
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        archive = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/(edit|activate|localize|navigate|cancel)",
+                               self.path)
+        if archive:
+            if not self.authorized():
+                return
+            navigation = self.server.navigation
+            batch, operation = archive.groups()
+            try:
+                with navigation.lock:
+                    settings = self.read_settings()
+                    if operation == "edit":
+                        if navigation.goal and navigation.goal["batch"] == batch:
+                            navigation.require_idle()
+                        self.server.mapping.archives.edit(batch, settings)
+                        result = navigation.details(batch)
+                    else:
+                        result = getattr(navigation, operation)(batch, settings)
+                self.send_json(result)
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        if self.path in ("/api/mapping/start", "/api/mapping/photo", "/api/mapping/stop", "/api/mapping/checkpoint"):
+            if not self.authorized():
+                return
+            mapping = self.server.mapping
+            try:
+                if self.path.endswith("/start"):
+                    with self.server.navigation.lock:
+                        self.send_json(mapping.start(self.read_settings()), status=201)
+                elif self.path.endswith("/photo"):
+                    mapping.request_photo()
+                    self.send_json({"accepted": True}, status=202)
+                elif self.path.endswith("/checkpoint"):
+                    self.send_json(mapping.checkpoint(), status=201)
+                else:
+                    self.send_json(mapping.stop())
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        if self.path == "/api/records/clear":
+            if not self.authorized():
+                return
+            revision = self.headers.get("X-Confirmed-Revision", "")
+            if not re.fullmatch(r"[a-f0-9]{64}", revision):
+                self.send_json({"error": "请确认要清空的采集记录"}, status=400)
+                return
+            try:
+                count = self.server.collector.clear_records(revision)
+            except (ValueError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+                return
+            self.send_json({"deleted": count})
+            return
+        photo = re.fullmatch(r"/api/photo/([0-9a-f]{24})", self.path)
+        if not photo:
+            self.send_json({"error": "没有这个接口"}, status=404)
+            return
+        if not self.authorized():
+            return
+        try:
+            row = self.server.collector.request("photo", photo[1])
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.send_json({"error": str(exc)}, status=409)
+            return
+        self.send_json(row, status=201)
+
+
+class ControlRelayHandler(Handler):
+    """Keep the workbench's trusted loopback relay connections open."""
+
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8082)
+    parser.add_argument("--lan-bind", type=IPv4Interface, help="机器人局域网的 IPv4 地址和掩码，例如 192.168.10.71/24")
+    parser.add_argument("--lan-auth-file", type=Path, help="局域网账号密码文件，使用一行 username:password")
+    parser.add_argument("--data", type=Path, default=HERE / "received_frames" / "received_frames")
+    parser.add_argument("--chassis-status-url", default="http://192.168.10.10:9001/api/robot_status")
+    parser.add_argument("--chassis-tcp-port", type=int, help="使用同一主机的底盘原生 TCP 端口进行遥控")
+    parser.add_argument("--drive-proxy-port", type=int, help="通过本机转发访问树莓派遥控服务的端口")
+    parser.add_argument("--camera-proxy-port", type=int, help="通过本机转发访问树莓派 RGB-D 相机的端口")
+    parser.add_argument("--control-only", action="store_true", help="只提供遥控、底盘状态及位姿接口")
+    parser.add_argument("--slam-url", default="ws://192.168.10.10:9090/")
+    parser.add_argument("--mapping-data", type=Path, help="建图批次目录，默认为采集目录旁的 mapping_batches")
+    parser.add_argument("--agent-port", type=int, default=8080, help="核对本机 Agent 任务状态的端口")
+    parser.add_argument("--agent-probe-url", help="通过 SSH 转发的树莓派 Agent 占用检查地址")
+    args = parser.parse_args()
+    lan = args.lan_bind
+    lan_auth = None
+    if lan is not None:
+        if args.control_only or not lan.ip.is_private or lan.ip.is_loopback or lan.ip.is_link_local:
+            parser.error("请提供树莓派在机器人局域网内的私有 IPv4 地址")
+        try:
+            login = args.lan_auth_file.read_text(encoding="ascii").strip() if args.lan_auth_file else ""
+        except (OSError, UnicodeError):
+            parser.error("无法读取局域网账号密码文件")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,24}:[A-Za-z0-9_-]{24,96}", login):
+            parser.error("局域网账号密码文件须包含一行 username:password，密码至少 24 位")
+        lan_auth = base64.b64encode(login.encode("ascii"))
+    elif args.lan_auth_file:
+        parser.error("--lan-auth-file 需与 --lan-bind 一起使用")
+    if urlsplit(args.chassis_status_url).path != "/api/robot_status":
+        parser.error("请提供底盘的只读 /api/robot_status 接口")
+    if args.chassis_tcp_port is not None and not 1 <= args.chassis_tcp_port <= 65535:
+        parser.error("底盘 TCP 端口无效")
+    if (args.drive_proxy_port is not None
+            and (not 1 <= args.drive_proxy_port <= 65535 or args.drive_proxy_port == args.port
+                 or args.control_only)):
+        parser.error("遥控转发必须使用另一个有效的本机端口")
+    if (args.camera_proxy_port is not None
+            and (args.control_only or not 1 <= args.camera_proxy_port <= 65535
+                 or args.camera_proxy_port == args.port)):
+        parser.error("相机转发必须使用另一个有效的本机端口")
+    if args.agent_probe_url:
+        endpoint = urlsplit(args.agent_probe_url)
+        if (endpoint.scheme != "http" or endpoint.hostname not in ("127.0.0.1", "localhost")
+                or endpoint.path != PROBE_PATH or endpoint.query or endpoint.fragment):
+            parser.error("请提供通过 SSH 转发的本机 Agent 占用检查地址")
+
+    dataset = Dataset(args.data)
+    pose_url = f"http://127.0.0.1:{args.port}/api/mapping/shared-pose" if lan is None else None
+    session = Collector(dataset, args.chassis_status_url, pose_url)
+    driver = WorkspaceDriver(args.chassis_status_url, agent_port=args.agent_port,
+                             agent_probe_url=args.agent_probe_url, chassis_tcp_port=args.chassis_tcp_port)
+    control = WorkspaceControl(driver)
+    if args.drive_proxy_port is not None:
+        from workspace_drive_proxy import WorkspaceDriveProxy
+
+        control = WorkspaceDriveProxy(args.drive_proxy_port, control)
+    remote_rgbd = None
+    if args.camera_proxy_port is not None:
+        from workspace_rgbd import WorkspaceRGBD
+
+        remote_rgbd = WorkspaceRGBD(args.camera_proxy_port)
+    mapping = MappingWorkspace((args.mapping_data or dataset.root.parent / "mapping_batches").resolve(),
+                               args.slam_url, remote_rgbd or session,
+                               remote_rgbd.available if remote_rgbd else lambda: bool(camera_ports()),
+                               remote_rgbd=remote_rgbd)
+    navigation = None
+    annotations = telemetry = None
+    if not args.control_only:
+        from map_annotations import MapAnnotations
+        from map_navigation import MapNavigation
+        from map_telemetry import MappingTelemetry
+
+        navigation = MapNavigation(mapping, control, driver)
+        annotations = MapAnnotations(mapping.archives)
+        telemetry = MappingTelemetry(args.slam_url)
+    with (dataset.root / ".collector.lock").open("a") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                if lock.tell() == 0:
+                    lock.write("0")
+                    lock.flush()
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            parser.exit(1, "这个数据目录已有采集服务在运行\n")
+        handler = ControlRelayHandler if args.control_only else Handler
+        bind_host = str(lan.ip) if lan else "127.0.0.1"
+        with ThreadingHTTPServer((bind_host, args.port), handler) as server:
+            server.collector = session
+            server.mapping = mapping
+            server.control = control
+            server.navigation = navigation
+            server.annotations = annotations
+            server.telemetry = telemetry
+            server.control_only = args.control_only
+            server.lan = lan
+            server.lan_auth = lan_auth
+            server.daemon_threads = args.control_only
+            print(f"采集页 http://{bind_host}:{args.port} | 数据目录 {dataset.root}", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                if telemetry:
+                    telemetry.close()
+                control.close()
+                mapping.close()
+                with session.lock:
+                    session.close_camera()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

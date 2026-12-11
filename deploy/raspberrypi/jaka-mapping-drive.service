@@ -1,0 +1,14 @@
+[Unit]
+Description=JAKA mapping chassis control relay
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/.local/share/jaka-mapping-workbench/current
+Environment=PYTHONPATH=%h/.local/share/jaka-mapping-workbench/current
+ExecStart=/home/pi/jaka/bin/python -u rgbd_collector/jaka_step.py --port 8183 --chassis-tcp-port 31001 --control-only --data %h/jaka-mapping-workbench/control-data
+Restart=on-failure
+RestartSec=4
+KillSignal=SIGINT
+
+[Install]
+WantedBy=default.target

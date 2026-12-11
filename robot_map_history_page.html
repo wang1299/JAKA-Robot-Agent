@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>地图更新记录</title>
+<style>
+:root{color-scheme:light;--ink:#263d45;--muted:#6a7f87;--teal:#167e72;--line:#dce7e9;--soft:#f2f6f7;font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;background:var(--soft);color:var(--ink)}main{max-width:1200px;margin:20px auto;background:white;border:1px solid var(--line);border-radius:11px;overflow:hidden}header{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:19px 25px;border-bottom:1px solid var(--line)}h1{font-size:22px;margin:0;font-weight:500}h2{font-size:17px;font-weight:500;margin:0 0 10px}a{color:var(--teal)}button,select,input,.button{font:inherit;border:1px solid var(--line);border-radius:5px;padding:8px 12px;min-height:40px;background:white;color:var(--ink)}button{cursor:pointer}button:disabled{opacity:.5}.button{text-decoration:none}header div{display:flex;gap:8px}.content{padding:20px 25px}.muted{font-size:12px;color:var(--muted)}.picker{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:15px}.picker select{min-width:260px;max-width:100%}.banner{padding:10px 13px;background:#e9f4f0;border-radius:6px;margin:12px 0;color:#34665e}.banner.error{color:#a33e32;background:#fff0ed}.identity{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:15px 0}.identity>div{padding:10px 13px;background:var(--soft);border-radius:5px}.identity strong{display:block;font-size:16px;font-weight:500}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0 22px}.stat{padding:13px 15px;border:1px solid var(--line);border-radius:7px}.stat b{display:block;font-size:27px;font-weight:500;color:var(--teal)}table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}th,td{padding:11px 12px;border-bottom:1px solid var(--line)}th{font-weight:500;color:var(--muted);background:var(--soft)}td{font-variant-numeric:tabular-nums}.empty{padding:14px;background:var(--soft);color:var(--muted)}.panel{margin-top:22px}.search{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.search input{min-width:200px;flex:1}.search button{background:var(--teal);color:white;border-color:var(--teal)}.hash{font:12px/1.7 Consolas,monospace;overflow-wrap:anywhere;padding-top:10px}.table-wrap{overflow:auto}.scope{margin:5px 0 10px}details{margin-top:18px}summary{cursor:pointer;color:var(--muted)}[hidden]{display:none!important}@media(max-width:700px){main{margin:0;border:0;border-radius:0}header,.content{padding:16px}.identity{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}header{flex-wrap:wrap}.picker select{min-width:0;width:100%}.table-wrap table{min-width:500px}}
+</style></head><body><main>
+<header><h1>地图更新记录</h1><div><a class="button" href="/">返回网页</a><button id="reload" type="button">刷新</button></div></header>
+<div class="content"><div class="picker"><label for="version">地图版本</label><select id="version" aria-label="地图版本" disabled></select><span class="muted" id="saved"></span></div>
+<p class="banner" id="status" role="status">正在读取地图记录</p>
+<section id="record" hidden><div class="identity"><div><span class="muted">所选版本</span><strong id="revision"></strong></div><div><span class="muted">前一版本</span><strong id="parent"></strong></div><div><span class="muted">保存时间</span><strong id="timestamp"></strong></div></div>
+<div class="stats"><div class="stat"><span>采集 RGB-D</span><b id="frames"></b></div><div class="stat"><span>地图物体</span><b id="objects"></b></div><div class="stat"><span>新增</span><b id="added"></b></div><div class="stat"><span>更新</span><b id="updated"></b></div></div>
+<section><h2>变更记录</h2><div class="table-wrap"><table><thead><tr><th>操作</th><th>物体名称</th><th>位置 X、Y、Z / m</th><th>状态</th></tr></thead><tbody id="changes"></tbody></table></div><p class="empty" id="noChanges" hidden></p></section>
+<section class="panel"><h2>更新结果查询</h2><form class="search" id="search"><input id="query" aria-label="物体名称" placeholder="输入物体名称"><button type="submit">查询</button><span class="muted" id="hits"></span></form><p class="scope muted" id="scope"></p><div class="table-wrap"><table><thead><tr><th>物体名称</th><th>位置 X、Y、Z / m</th><th>观测记录</th><th>状态</th></tr></thead><tbody id="results"></tbody></table></div><p class="empty" id="noResults" hidden>没有匹配的物体</p></section>
+<details><summary>版本详情</summary><div class="hash" id="fullRevision"></div><div class="hash" id="checksum"></div></details></section></div></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),params=new URLSearchParams(location.search);
+let data=null,generation=0,request=null;
+const short=value=>value==='baseline'?'初始地图':value?value.slice(0,8):'未记录';
+const time=value=>typeof value==='number'?new Date(value*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' UTC+8':'未记录';
+const position=obj=>obj.center?obj.center.map(v=>v.toFixed(3)).join('，'):'未记录';
+const labels={added:'新增',updated:'更新',restored:'恢复',archived:'归档',deferred:'待确认',suspected_missing:'疑似缺失'};
+function table(id,rows){el(id).replaceChildren(...rows.map(values=>{const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));}
+function render(){
+ const record=data.selected;el('record').hidden=!record;el('version').replaceChildren();
+ for(const version of data.versions){const option=new Option(short(version.revision)+(version.current?' · 当前地图':' · 历史版本')+' · '+version.object_count+' 个物体',version.revision);el('version').append(option);}
+ el('version').disabled=!data.versions.length;el('saved').textContent='已保存 '+data.versions.length+' 个版本';
+ if(!record){el('status').textContent='暂无地图更新记录';return;}
+ el('version').value=record.revision;
+ el('status').textContent=record.current?'当前启用的地图版本 '+short(record.revision):'正在查看历史版本 '+short(record.revision)+'，当前启用 '+short(data.current_revision)+(record.status==='rolled_back'?'。该次更新已回退。':'。');
+ el('revision').textContent=short(record.revision);el('parent').textContent=short(record.parent_revision);el('timestamp').textContent=time(record.timestamp);
+ el('frames').textContent=record.frame_count===null?'未记录':record.frame_count+' 组';el('objects').textContent=record.object_count+' 个';
+ el('added').textContent=record.summary?.added??'未记录';el('updated').textContent=record.summary?.updated??'未记录';
+ table('changes',record.changes.map(row=>[labels[row.kind],row.name,position(row),record.status==='rolled_back'?'已回退':'已保存']));
+ el('noChanges').hidden=record.changes.length>0;el('noChanges').textContent=record.changes_available?'此版本没有物体变更':'此版本未保存物体变更明细';
+ table('results',record.objects.map(row=>[row.name,position(row),row.observations+' 条',row.state||'未记录']));
+ el('hits').textContent='找到 '+record.match_count+' 个物体'+(record.results_partial?'，显示前 100 个':'');el('noResults').hidden=record.objects.length>0;
+ el('scope').textContent='查询地图版本 '+short(record.revision)+(record.current?' · 当前地图':' · 历史版本');
+ el('fullRevision').textContent='完整版本 '+record.revision;el('checksum').textContent='SHA-256 '+record.sha256;
+ params.set('revision',record.revision);if(record.query)params.set('q',record.query);else params.delete('q');history.replaceState(null,'','?'+params);
+}
+async function load(revision,query){
+ const id=++generation;request?.abort();request=new AbortController();const controller=request;
+ el('status').classList.remove('error');el('status').textContent='正在读取地图记录';el('record').hidden=true;
+ const queryParams=new URLSearchParams();if(revision)queryParams.set('revision',revision);if(query)queryParams.set('q',query);
+ try{const response=await fetch('/api/map-history?'+queryParams,{cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});const body=await response.json();if(!response.ok)throw new Error(body.error||'读取失败');if(id!==generation)return;data=body;render();}
+ catch(error){if(id!==generation)return;data=null;el('status').textContent=error.name==='TimeoutError'?'读取超时，请重试':error.message;el('status').classList.add('error');}
+}
+el('query').value=params.get('q')||'';
+el('version').addEventListener('change',()=>load(el('version').value,el('query').value));el('reload').addEventListener('click',()=>load(el('version').value||null,el('query').value));el('search').addEventListener('submit',event=>{event.preventDefault();load(el('version').value,el('query').value);});
+load(params.get('revision'),el('query').value);
+</script></body></html>

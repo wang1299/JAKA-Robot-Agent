@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>双视角对照 · JAKA Vision</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1b252a);--ink:light-dark(#233a43,#e1edf0);--muted:light-dark(#627982,#a4b9c2);--soft:light-dark(#f3f7f8,#263239);--line:light-dark(#dde7e9,#3d5058);--teal:light-dark(#187e73,#6dd4c0);--error:light-dark(#a23a2a,#ffa193)}*{box-sizing:border-box}body{margin:0;background:var(--soft);color:var(--ink);font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}main{max-width:1440px;margin:18px auto;padding:22px 26px;background:var(--bg);border:1px solid var(--line);border-radius:10px}h1{margin:0;font-size:21px;font-weight:500}h2{margin:0 0 10px;font-size:16px;font-weight:500}header,.controls,.selector{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:18px}a,button,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:5px;padding:7px 12px;background:var(--bg);min-height:40px;max-width:100%;text-decoration:none}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}a{color:var(--teal)}#conversation{max-width:320px}.selector{margin:12px 0 20px}.controls{margin:14px 0}.small{font-size:12px;color:var(--muted)}#errorMessage{color:var(--error);margin:12px 0 18px;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:2.133333fr 1fr;gap:20px;align-items:start}figure{margin:0;min-width:0}.photo{display:grid;place-items:center;background:var(--soft);aspect-ratio:1.6;overflow:hidden;border-radius:5px}.third .photo{aspect-ratio:3/4}.photo img{display:block;width:100%;height:auto;max-width:100%}.missing{text-align:center;padding:24px;color:var(--muted)}figcaption{margin-top:8px;overflow-wrap:anywhere}.context{display:flex;gap:20px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:18px;padding-top:12px}.task-text{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}[hidden]{display:none!important}
+@media(max-width:760px){main{margin:0;padding:16px;border:0;border-radius:0}.grid{grid-template-columns:1fr;gap:24px}.third .photo{max-width:440px}.selector{align-items:stretch}.selector>label{width:100%}#conversation{width:100%;max-width:100%}}
+@media(pointer:coarse){button,a,select{min-height:44px}}
+@media print{body{background:var(--bg)}main{margin:0;border:0}.controls,.selector,#errorMessage{display:none!important}.grid{grid-template-columns:2.133333fr 1fr}figure{break-inside:avoid}}
+</style></head><body>
+<main id="comparisonPanel">
+<header><div><h1>环境感知 · 双视角对照</h1><p id="taskText" class="task-text"></p></div><div class="controls"><a href="/">返回网页</a><button id="reload" type="button" disabled>重新读取</button></div></header>
+<div class="selector"><label for="conversation">会话 <select id="conversation" aria-label="选择会话"></select></label></div>
+<p id="errorMessage" role="alert" hidden></p>
+<div class="grid">
+<figure class="first"><h2>第一视角 · 机器人头部相机</h2><div class="photo"><img id="firstImage" alt="当前会话保存的头部相机抓拍画面" hidden><div class="missing" id="firstMissing">正在读取已保存的第一视角照片</div></div><figcaption class="small" id="firstCaption"></figcaption></figure>
+<figure class="third"><h2>第三视角相机</h2><div class="photo"><img id="thirdImage" alt="当前会话用户上传的第三视角照片" hidden><div class="missing" id="thirdMissing">正在读取已保存的第三视角照片</div></div><figcaption class="small" id="thirdCaption"></figcaption></figure>
+</div>
+<div class="context"><span>主视角：现场目标与周围环境</span><span>辅助视角：机器人、目标与环境的位置关系</span></div>
+</main>
+<script>
+(()=>{'use strict';
+const el=id=>document.getElementById(id),query=new URLSearchParams(location.search);
+let generation=0,controller=null,urls={first:null,third:null};
+const time=value=>typeof value==='number'&&Number.isFinite(value)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(value*1000))+' UTC+8':'未记录';
+function error(message=''){el('errorMessage').textContent=message;el('errorMessage').hidden=!message;}
+function clear(side,message){if(urls[side])URL.revokeObjectURL(urls[side]);urls[side]=null;el(side+'Image').hidden=true;el(side+'Image').removeAttribute('src');el(side+'Image').parentElement.style.removeProperty('aspect-ratio');el(side+'Missing').hidden=false;el(side+'Missing').textContent=message;el(side+'Caption').textContent='';}
+async function json(url,signal){const response=await fetch(url,{cache:'no-store',signal});const result=await response.json();if(!response.ok)throw new Error(result.error||'读取失败');return result;}
+async function picture(side,source,id,signal){
+ if(!source){clear(side,'当前会话暂无已保存的'+(side==='first'?'第一':'第三')+'视角照片');return;}
+ clear(side,'正在读取服务器保存的照片');
+ if(source.status!=='available'){clear(side,'原始照片不可用');return;}
+ let url=null;
+ try{if(!source.image_url?.startsWith('/api/viewpoints/image?'))throw new Error('照片地址无效');const response=await fetch(source.image_url,{cache:'no-store',signal});if(!response.ok)throw new Error('照片读取失败');url=URL.createObjectURL(await response.blob());const image=new Image();image.src=url;await image.decode();if(id!==generation){URL.revokeObjectURL(url);return;}urls[side]=url;el(side+'Image').src=url;el(side+'Image').hidden=false;el(side+'Missing').hidden=true;
+  el(side+'Image').parentElement.style.aspectRatio=image.naturalWidth/image.naturalHeight;
+  el(side+'Caption').textContent=side==='first'?(source.mock?'模拟相机 · 非真实现场':'头部相机真实抓拍')+' · '+source.dimensions_wh.join(' × ')+' · 抓拍时间：'+time(source.recorded_at):'第三视角相机抓拍';
+ }catch(error){if(url)URL.revokeObjectURL(url);if(id!==generation)return;clear(side,'照片读取失败，请重新读取；不使用旧照片替代');}
+}
+async function render(result,id,signal){if(id!==generation)return;const record=result.comparison;el('taskText').textContent=record?.instruction?'任务说明：'+record.instruction:'';await Promise.all(['first','third'].map(side=>picture(side,record?.[side],id,signal)));}
+async function load(){const id=++generation;controller?.abort();controller=new AbortController();const current=controller;el('reload').disabled=true;error();el('taskText').textContent='';clear('first','正在读取已保存的第一视角照片');clear('third','正在读取已保存的第三视角照片');const cid=el('conversation').value;if(!cid){error('请选择会话');return;}const timeout=setTimeout(()=>current.abort(),15000);try{await render(await json('/api/viewpoints?'+new URLSearchParams({conversation_id:cid}),current.signal),id,current.signal);}catch(exc){if(id===generation){clear('first','照片未能读取');clear('third','照片未能读取');error(exc.name==='AbortError'?'读取超时，请重新读取':exc.message);}}finally{clearTimeout(timeout);if(id===generation)el('reload').disabled=false;}}
+async function init(){try{const result=await json('/api/conversations',AbortSignal.timeout(15000));for(const conversation of result.conversations??[])el('conversation').append(new Option(conversation.title||conversation.id,conversation.id));const cid=query.get('conversation_id');if(cid&&!Array.from(el('conversation').options).some(option=>option.value===cid)){error('指定会话不存在或已删除，请选择其他会话');return;}if(cid)el('conversation').value=cid;await load();}catch(exc){error('会话读取失败：'+exc.message);}}
+el('conversation').addEventListener('change',load);el('reload').addEventListener('click',load);window.addEventListener('pagehide',()=>{controller?.abort();for(const side of ['first','third'])if(urls[side])URL.revokeObjectURL(urls[side]);});window.addEventListener('pageshow',event=>{if(event.persisted)load();});init();
+})();
+</script></body></html>

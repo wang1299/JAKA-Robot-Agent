@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>图像边场景图 · JAKA Vision</title>
+<style>
+:root { color-scheme: light; --ink:#243a43; --muted:#667d87; --line:#dce6e9; --teal:#157e73; --soft:#f2f7f7; }
+* { box-sizing:border-box; }
+body { margin:0; color:var(--ink); background:var(--soft); font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif; }
+main { max-width:1400px; margin:20px auto; padding:24px; background:white; border:1px solid var(--line); border-radius:10px; }
+header, .controls, .actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+header { justify-content:space-between; padding-bottom:18px; border-bottom:1px solid var(--line); }
+h1 { font-size:21px; font-weight:500; margin:0; }
+h2 { margin:0 0 12px; font-size:16px; font-weight:500; }
+p { margin:8px 0; }
+button, select, input, a.control { padding:8px 12px; min-height:40px; border:1px solid var(--line); border-radius:5px; background:white; color:var(--ink); font:inherit; }
+button, select { cursor:pointer; }
+button:disabled { cursor:default; opacity:.65; }
+button:hover, a.control:hover { border-color:var(--teal); }
+a { color:var(--teal); }
+a.control { text-decoration:none; }
+.controls { margin:18px 0 12px; }
+.controls label { display:flex; align-items:center; gap:8px; }
+#focus { max-width:340px; }
+.status { margin:12px 0 18px; padding:10px 14px; background:#e6f3f0; border-radius:5px; overflow-wrap:anywhere; }
+.error { color:#a23c30; background:#fff1ed; }
+.muted { color:var(--muted); font-size:12px; }
+.layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(280px,1fr); gap:24px; }
+.graph { width:100%; aspect-ratio:900/430; display:block; background:var(--soft); border:1px solid var(--line); border-radius:6px; }
+.graph line { stroke:#83ada7; stroke-width:2; cursor:pointer; }
+.graph g { cursor:pointer; }
+.graph circle { fill:var(--teal); stroke:white; stroke-width:2; }
+.graph text { font-size:12px; fill:var(--ink); }
+.edge-list { display:grid; gap:8px; max-height:380px; overflow:auto; padding:0; margin:0; list-style:none; }
+.edge-list button { width:100%; text-align:left; }
+.edge-list button[aria-pressed=true] { border-color:var(--teal); background:#e6f3f0; }
+.edge-list small { display:block; color:var(--muted); }
+#images { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+figure { margin:0; min-width:0; }
+.photo { position:relative; overflow:hidden; background:var(--soft); border-radius:5px; }
+.photo img { width:100%; height:auto; display:block; }
+.photo svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.photo rect { fill:none; stroke-width:3; }
+.photo text { paint-order:stroke; stroke:white; stroke-width:4; stroke-linejoin:round; font-weight:600; }
+figcaption { margin-top:6px; color:var(--muted); font-size:12px; }
+.objects { display:flex; gap:8px; flex-wrap:wrap; }
+.objects a { font-size:12px; }
+.evidence { margin-top:22px; padding-top:18px; border-top:1px solid var(--line); }
+.empty { padding:24px; color:var(--muted); background:var(--soft); border-radius:5px; }
+details { margin-top:16px; color:var(--muted); font-size:12px; }
+[hidden] { display:none!important; }
+@media(max-width:850px) { .layout { grid-template-columns:1fr; } .edge-list { max-height:240px; } }
+@media(max-width:600px) { main { margin:0; padding:16px; border:0; border-radius:0; } #images { grid-template-columns:1fr; } .controls label { width:100%; } #focus { max-width:100%; width:100%; } #filter { width:100%; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>图像边场景图</h1><p id="map" class="muted"></p></div>
+    <div class="actions"><a class="control" href="/">返回聊天</a><button id="reload" type="button">重新读取</button></div>
+  </header>
+  <div class="controls">
+    <input id="filter" type="search" placeholder="按名称或编号筛选物体" aria-label="筛选物体">
+    <label>相关物体<select id="focus"><option value="">全部物体</option></select></label>
+    <label>图像数量<select id="budget"><option>1</option><option>2</option><option selected>4</option><option>8</option></select></label>
+    <button id="subgraph" type="button" hidden>返回物体子图</button>
+  </div>
+  <div id="status" class="status" role="status">正在读取已保存的物体和共同观测</div>
+  <section id="content" hidden>
+    <div class="layout">
+      <section><h2>物体与图像边</h2><svg id="graph" class="graph" viewBox="0 0 900 430" role="img" aria-label="物体世界坐标XY平面投影与共同观测关系"></svg><p class="muted">点击物体查看相关子图，点击连线或右侧物体对查看同框原图。</p></section>
+      <section><h2 id="edgeTitle">共同观测关系</h2><ul id="edges" class="edge-list"></ul></section>
+    </div>
+    <section class="evidence"><h2 id="imageTitle">代表观测图</h2><p id="coverage" class="muted"></p><div id="images"></div><div id="empty" class="empty" hidden></div></section>
+    <details id="diagnostics" hidden><summary>观测记录状态</summary><p id="issues"></p></details>
+  </section>
+</main>
+<script>
+(() => {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const query = new URLSearchParams(location.search);
+  let data = null;
+  let selectedIds = query.get('object_ids') || '';
+  let expectedSnapshot = query.get('snapshot');
+  let edgeId = query.get('edge_id') || null;
+  let generation = 0;
+  let controller = null;
+  const palette = ['#e65100', '#007f8b', '#8d43a8', '#276b34', '#a12c63'];
+
+  function status(text, failed = false) {
+    el('status').textContent = text;
+    el('status').classList.toggle('error', failed);
+  }
+
+  function date(timestamp) {
+    return new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',
+      year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit',
+      minute:'2-digit', second:'2-digit', hour12:false}).format(new Date(timestamp * 1000)) + ' UTC+8';
+  }
+
+  function svgNode(tag, attributes = {}) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
+    return node;
+  }
+
+  function renderOptions() {
+    const filter = el('filter').value.trim().toLowerCase();
+    el('focus').replaceChildren(new Option('全部物体', ''));
+    for (const node of data.nodes) {
+      const label = '#' + node.object_id + ' ' + node.name;
+      if (!filter || label.toLowerCase().includes(filter) || String(node.object_id) === selectedIds) {
+        el('focus').append(new Option(label, String(node.object_id)));
+      }
+    }
+    if (Array.from(el('focus').options).some(option => option.value === selectedIds)) el('focus').value = selectedIds;
+  }
+
+  function chooseEdge(id) {
+    edgeId = id;
+    load();
+  }
+
+  function renderGraph() {
+    const svg = el('graph');
+    svg.replaceChildren();
+    const related = new Set(data.edges.flatMap(edge => edge.object_ids));
+    data.selected_object_ids.forEach(id => related.add(id));
+    const nodes = data.nodes.filter(node => node.center_world &&
+      (!data.selected_object_ids.length || related.has(node.object_id)));
+    if (!nodes.length) return;
+    const height = nodes.length <= 8 ? 260 : 430;
+    svg.setAttribute('viewBox', '0 0 900 '+height);
+    svg.style.aspectRatio = '900 / '+height;
+    const xs = nodes.map(node => node.center_world[0]);
+    const ys = nodes.map(node => node.center_world[1]);
+    const minX = Math.min(...xs), minY = Math.min(...ys);
+    const spanX = Math.max(1, Math.max(...xs)-minX), spanY = Math.max(1, Math.max(...ys)-minY);
+    const scale = Math.min(760/spanX, (height-80)/spanY);
+    const middleX = (Math.max(...xs)+minX)/2, middleY = (Math.max(...ys)+minY)/2;
+    const positions = new Map(nodes.map(node => [node.object_id,
+      [450+(node.center_world[0]-middleX)*scale, height/2-(node.center_world[1]-middleY)*scale]]));
+    for (const edge of data.edges) {
+      const a = positions.get(edge.object_ids[0]), b = positions.get(edge.object_ids[1]);
+      if (!a || !b) continue;
+      const line = svgNode('line', {x1:a[0], y1:a[1], x2:b[0], y2:b[1], tabindex:0, role:'button',
+        'aria-label':'查看对象 '+edge.object_ids.join(' 与 ')+' 的共同观测'});
+      line.addEventListener('click', () => chooseEdge(edge.edge_id));
+      line.addEventListener('keydown', event => {if (event.key === 'Enter') chooseEdge(edge.edge_id);});
+      svg.append(line);
+    }
+    for (const node of nodes) {
+      const [x,y] = positions.get(node.object_id);
+      const group = svgNode('g', {tabindex:0, role:'button', 'aria-label':node.name+' #'+node.object_id});
+      const title = svgNode('title');
+      title.textContent = node.name+' #'+node.object_id;
+      group.append(title, svgNode('circle', {cx:x, cy:y, r:7}));
+      if (nodes.length <= 80 || data.selected_object_ids.includes(node.object_id)) {
+        const label = svgNode('text', {x:x+10, y:y+4});
+        label.textContent = '#'+node.object_id+' '+node.name.slice(0,14);
+        group.append(label);
+      }
+      const focus = () => {selectedIds=String(node.object_id); edgeId=null; load();};
+      group.addEventListener('click', focus);
+      group.addEventListener('keydown', event => {if (event.key === 'Enter') focus();});
+      svg.append(group);
+    }
+  }
+
+  function renderEdges() {
+    const names = new Map(data.nodes.map(node => [node.object_id, node.name]));
+    el('edges').replaceChildren();
+    el('edgeTitle').textContent = '共同观测关系 · '+data.edge_count+' 条';
+    for (const edge of data.edges) {
+      const li = document.createElement('li'), button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(edge.edge_id === data.selected_edge_id));
+      button.textContent = edge.object_ids.map(id => names.get(id)+' #'+id).join(' — ');
+      const detail = document.createElement('small');
+      detail.textContent = edge.observation_count+' 次共同观测 · 中心距离 '+edge.center_distance_m.toFixed(2)+' m';
+      button.append(detail);
+      button.addEventListener('click', () => chooseEdge(edge.edge_id));
+      li.append(button); el('edges').append(li);
+    }
+  }
+
+  function renderImages() {
+    el('images').replaceChildren();
+    el('imageTitle').textContent = data.selected_edge_id ? '本边的历史共同观测' : '代表观测图';
+    const images = data.selected_images;
+    el('empty').hidden = images.length > 0;
+    el('empty').textContent = '当前范围暂无可核验的图像边。关联需要同帧真实检测、原始RGB-D归档和地图对象。';
+    el('coverage').textContent = data.selected_edge_id
+      ? '共 '+(data.edges[0]?.observation_count || 0)+' 次共同观测，展示最近 '+images.length+' 次。'
+      : '用 '+images.length+' 张代表图覆盖 '+data.covered_edge_count+' / '+data.returned_edge_count+
+        ' 条已显示的边。'+(data.edges_truncated ? '当前显示 '+data.returned_edge_count+' / '+data.edge_count+' 条，可选择相关物体缩小范围。' : '');
+    for (const frame of images) {
+      const figure = document.createElement('figure'), area = document.createElement('div');
+      area.className = 'photo';
+      const image = document.createElement('img');
+      image.alt = '帧 '+frame.frame_id+' 中多个物体的历史共同观测';
+      image.src = frame.rgb_url;
+      image.addEventListener('error', () => {
+        image.hidden = true;
+        const missing = document.createElement('p');
+        missing.className = 'empty'; missing.textContent = '原图读取失败，请重新读取场景图。';
+        area.replaceChildren(missing);
+      }, {once:true});
+      const boxes = svgNode('svg', {viewBox:'0 0 '+frame.image_wh.join(' '), 'aria-hidden':'true'});
+      const links = document.createElement('div'); links.className = 'objects';
+      frame.objects.forEach((object, index) => {
+        const [x1,y1,x2,y2] = object.bbox_xyxy, color = palette[index % palette.length];
+        boxes.append(svgNode('rect', {x:x1,y:y1,width:x2-x1,height:y2-y1,stroke:color}));
+        const label = svgNode('text', {x:x1,y:Math.max(20,y1-6),fill:color,'font-size':Math.max(14,frame.image_wh[0]/55)});
+        label.textContent = '#'+object.object_id; boxes.append(label);
+        const link = document.createElement('a');
+        link.textContent = object.name+' #'+object.object_id;
+        link.href = '/object-detail?'+new URLSearchParams({ann_id:object.object_id,snapshot:data.map.snapshot});
+        link.target = '_blank'; link.rel = 'noopener'; links.append(link);
+      });
+      area.append(image, boxes);
+      const caption = document.createElement('figcaption');
+      caption.textContent = date(frame.timestamp)+' · 帧 '+frame.frame_id+
+        (frame.capture_mode==='historical_import'?' · 历史导入 · 原图与源地图观测已核对；曝光同步未记录':' · 任务 '+frame.task_id.slice(0,8));
+      figure.append(area, caption, links); el('images').append(figure);
+    }
+  }
+
+  async function load() {
+    const current = ++generation;
+    controller?.abort(); controller = new AbortController();
+    const requestController = controller;
+    const timeout = setTimeout(() => requestController.abort(), 30000);
+    el('content').hidden = true; el('reload').disabled = true;
+    status('正在读取已保存的物体和共同观测');
+    const params = new URLSearchParams({object_ids:selectedIds,max_images:el('budget').value});
+    if (expectedSnapshot) params.set('snapshot', expectedSnapshot);
+    if (edgeId) params.set('edge_id', edgeId);
+    try {
+      const response = await fetch('/api/image-edges?'+params, {cache:'no-store',signal:requestController.signal});
+      const result = await response.json();
+      if (current !== generation) return;
+      if (!response.ok) throw new Error(result.error || '场景图读取失败');
+      data = result; expectedSnapshot = data.map.snapshot;
+      el('map').textContent = data.map.name+' · '+(data.map.map_revision || data.map.snapshot);
+      renderOptions(); renderGraph(); renderEdges(); renderImages();
+      el('subgraph').hidden = !data.selected_edge_id;
+      el('content').hidden = false;
+      status((data.mode === 'mock' ? '模拟服务 · ' : '')+data.nodes.length+' 个物体 · '+
+        data.total_edge_count+' 条图像边 · '+data.observation_count+' 组共同观测 · 邻近范围 '+data.adjacency_distance_m+' m');
+      el('diagnostics').hidden = !data.excluded_observation_count && !data.warnings.length;
+      el('issues').textContent = '未进入图像边的观测记录 '+data.excluded_observation_count+' 条。'+data.warnings.join(' ');
+    } catch (error) {
+      if (current === generation) status(error.name === 'AbortError' ? '读取超时，请重新读取。' : error.message, true);
+    } finally {
+      clearTimeout(timeout);
+      if (current === generation) el('reload').disabled = false;
+    }
+  }
+
+  el('filter').addEventListener('input', () => {if (data) renderOptions();});
+  el('focus').addEventListener('change', () => {selectedIds=el('focus').value; edgeId=null; load();});
+  el('budget').addEventListener('change', load);
+  el('subgraph').addEventListener('click', () => {edgeId=null; load();});
+  el('reload').addEventListener('click', () => {expectedSnapshot=null; selectedIds=''; edgeId=null; load();});
+  window.addEventListener('pagehide', () => {generation++; controller?.abort();});
+  load();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+[Unit]
+Description=JAKA RGB-D camera relay
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/.local/share/jaka-mapping-workbench/current
+Environment=PYTHONPATH=/home/pi/jaka-robot
+ExecStart=/home/pi/jaka/bin/python -u rgbd_collector/camera_relay.py --port 8184 --data %h/jaka-workbench-rgbd
+Restart=on-failure
+RestartSec=4
+KillSignal=SIGINT
+TimeoutStopSec=25
+
+[Install]
+WantedBy=default.target

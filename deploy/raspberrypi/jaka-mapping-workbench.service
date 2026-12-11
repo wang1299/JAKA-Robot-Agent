@@ -1,0 +1,17 @@
+[Unit]
+Description=JAKA mapping workbench on the robot LAN
+Wants=jaka-mapping-camera.service jaka-mapping-drive.service
+After=jaka-mapping-camera.service jaka-mapping-drive.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/.local/share/jaka-mapping-workbench/current
+Environment=PYTHONPATH=/home/pi/jaka-robot
+ExecStart=/home/pi/jaka/bin/python -u rgbd_collector/jaka_step.py --port 9002 --lan-bind 192.168.10.71/24 --lan-auth-file %h/.config/jaka-mapping-workbench/auth --camera-proxy-port 8184 --drive-proxy-port 8183 --data %h/jaka-mapping-workbench/stills --mapping-data %h/jaka-mapping-workbench/batches
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

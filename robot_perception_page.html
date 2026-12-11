@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JAKA 主动感知</title>
+<style>
+:root{color-scheme:light;--ink:#233841;--muted:#657b84;--line:#dfe8eb;--teal:#167e72;--soft:#f4f7f8;--danger:#a63f25;font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--soft)}*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button,a,select{touch-action:manipulation}button{cursor:pointer;border:1px solid var(--line);border-radius:6px;padding:7px 12px;background:white;color:var(--ink);min-height:38px}button:disabled{cursor:default;opacity:.5}a{color:var(--teal)}header{padding:18px 24px;background:white;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}h1{font-size:21px;margin:0}h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;margin:0 0 8px}p{margin:4px 0}.muted{color:var(--muted);font-size:12px}.actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}.mode{color:var(--danger)}main{max-width:1380px;margin:auto;padding:20px 24px}.filters{display:flex;gap:16px;flex-wrap:wrap;padding-bottom:16px}.filters label{display:flex;align-items:center;gap:8px;max-width:100%}select{padding:6px;border:1px solid var(--line);border-radius:5px;max-width:300px;min-width:120px;background:white;color:var(--ink)}.identity{padding:10px 14px;background:white;border:1px solid var(--line);border-radius:7px;font-size:12px;overflow-wrap:anywhere}.tabs{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}.tabs button[aria-selected=true]{background:var(--teal);border-color:var(--teal);color:white}.panel{background:white;border:1px solid var(--line);border-radius:9px;padding:20px}[hidden]{display:none!important}.columns{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr);gap:22px}.statgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}.stat{padding:10px;background:var(--soft);border-radius:6px}.stat b{display:block;font-size:22px;font-weight:500;font-variant-numeric:tabular-nums}.route-stage{height:430px;background:var(--soft);border:1px solid var(--line);border-radius:6px;position:relative}.route-stage svg{width:100%;height:100%;display:block}.route-empty{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted);pointer-events:none}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:8px 0;color:var(--muted)}dl{margin:0}dl div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:7px 0;flex-wrap:wrap}dt{color:var(--muted)}dd{margin:0;max-width:70%;overflow-wrap:anywhere}.photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.photos figure{margin:0;min-width:0}.photos img{width:100%;height:150px;object-fit:contain;background:var(--soft);border-radius:5px}.photos figcaption{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px;border-bottom:1px solid var(--line);vertical-align:top;font-size:12px;overflow-wrap:anywhere}th{background:var(--soft);font-weight:500}.resource{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:14px;background:var(--soft);margin-bottom:20px}.consumers{display:flex;gap:8px;flex-wrap:wrap}.consumers span{background:white;border:1px solid var(--line);padding:7px 12px;border-radius:5px}.event-summary{margin-bottom:12px;color:var(--muted)}details{margin-top:18px}summary{cursor:pointer;color:var(--teal)}.error{color:var(--danger)}.empty{padding:16px;color:var(--muted);background:var(--soft)}.input-status{display:grid;grid-template-columns:1fr 1fr;gap:20px}.input-status article{background:var(--soft);padding:16px;border-radius:6px}.input-status img{max-width:100%;height:180px;object-fit:contain;display:block}.notes li{margin:7px 0}footer{padding-top:18px;color:var(--muted);font-size:12px}.bearing-list{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;max-height:160px;overflow:auto}.bearing-list span{padding:3px 8px;background:var(--soft);border-radius:4px}.alert{margin:12px 0;padding:10px;background:#fff4e5;color:#7d551a;border-radius:6px}@media(max-width:900px){.columns{grid-template-columns:1fr}.route-stage{height:360px}.statgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:540px){header,main{padding:14px 12px}.actions{margin-left:0}.filters label{width:100%;justify-content:space-between}.filters select{max-width:70%}.panel{padding:14px}.input-status{grid-template-columns:1fr}.photos{grid-template-columns:1fr 1fr}.route-stage{height:310px}.tabs{gap:6px}.tabs button{padding:6px 8px;font-size:12px}dd{max-width:100%}}@media print{.actions,.filters,.tabs,.no-print{display:none!important}body,main{background:white;padding:0}.panel{border:0;padding:12px 0}.route-stage{break-inside:avoid}details:not([open]){display:none}header{padding:0 0 12px}.identity{border:0;padding:6px 0}.columns{display:block}.photos{break-inside:avoid}}
+/* Keep the plan, its configuration and the selected point in one view. */
+.route-heading{display:flex;gap:12px;justify-content:space-between;align-items:baseline;flex-wrap:wrap;margin-bottom:9px}.route-heading h2{margin:0}.route-layout{grid-template-columns:minmax(0,1.45fr) minmax(335px,1fr);gap:18px}.route-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:7px}.route-toolbar h3{margin:0}.route-toolbar button{min-height:29px;padding:2px 9px;font-size:12px}.route-config{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:12px}.route-config div{display:block;padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--soft)}.route-config dd{font-weight:600;max-width:none;white-space:nowrap}.route-points{max-height:230px;border:1px solid var(--line);border-radius:6px}.route-points th{position:sticky;top:0;z-index:1}.route-points th,.route-points td{padding:5px 7px}.route-points tr.selected td{background:#e4f3ef}.route-point-button{border:0;min-height:25px;padding:0 5px;color:#0e695f;font-weight:600}.route-point-button[aria-current=true]{background:var(--teal);color:white}.route-selected{margin-top:9px;font-size:13px}.route-legend span{display:flex;align-items:center;gap:5px}.route-key{display:inline-block;width:16px;border-radius:2px;height:8px;background:#85c9af}.route-key.order{background:transparent;border-top:2px dashed #955012;border-radius:0;height:2px}.route-key.heading{color:#0b6860;background:transparent;height:auto;font-size:16px;line-height:1}.route-key.start{background:#253b49;width:8px;height:8px;border-radius:50%}.route-photo-details{margin-top:10px}.route-focused header,.route-focused .filters,.route-focused .identity,.route-focused .tabs,.route-focused footer{display:none}.route-focused main{padding-top:9px}.route-focused #connection:not(.error){display:none}.route-focused #modeWarning{margin-top:0}.route-stage{height:clamp(295px,51vh,470px)}
+@media(max-width:900px){.route-layout{grid-template-columns:1fr}}@media(max-width:550px){.route-config{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head>
+<body>
+<header><div><h1>主动感知</h1><p class="muted">真实输入与采集记录 · 只读查看，不产生拍照、录音或机器人移动</p></div><div class="actions"><a href="/">返回任务网页</a><button id="pause" type="button">暂停刷新</button><button id="refresh" type="button">立即刷新</button><button id="export" type="button" disabled>导出当前原始记录</button><button id="print" type="button">打印当前界面</button></div></header>
+<main>
+<div class="filters"><label>会话<select id="conversation"><option value="">选择会话</option></select></label><label>输入 / 机器人任务<select id="task"><option value="inputs">本会话即时输入</option></select></label><label>共享建图计划<select id="mapping"><option value="">未选择</option></select></label></div>
+<div class="identity" id="identity">等待读取真实记录</div><p id="connection" class="muted" role="status" aria-live="polite">尚未连接</p><div id="modeWarning" class="alert" hidden></div>
+<nav class="tabs" role="tablist" aria-label="主动感知功能"><button type="button" role="tab" id="tab-input" aria-controls="input-panel" aria-selected="true" data-tab="input">模态调度 R_F_5</button><button type="button" role="tab" id="tab-route" aria-controls="route-panel" aria-selected="false" data-tab="route">采样路线 R_F_7</button><button type="button" role="tab" id="tab-resource" aria-controls="resource-panel" aria-selected="false" data-tab="resource">相机调度 R_F_8</button><button type="button" role="tab" id="tab-materials" aria-controls="materials-panel" aria-selected="false" data-tab="materials">取证材料</button></nav>
+<section class="panel" id="input-panel" role="tabpanel" aria-labelledby="tab-input">
+<h2>图像和语音输入状态</h2><div class="input-status"><article><h3>图像采集</h3><p id="imageState">未记录</p><dl id="imageDetails"></dl><img id="imagePreview" alt="已记录的实际采集图像" hidden></article><article><h3>语音输入</h3><p id="voiceState">未记录</p><dl id="voiceDetails"></dl><p class="muted">浏览器采集状态为浏览器上报；语音接收与处理状态由服务器记录，不保存原始音频。</p></article></div>
+<h3 style="margin-top:20px">输入状态记录</h3><div class="table-wrap"><table><thead><tr><th>时间</th><th>操作</th><th>来源 / 模式</th><th>结果</th></tr></thead><tbody id="inputEvents"></tbody></table></div>
+<details><summary>异常和既定回退的实际记录</summary><div id="inputFallbacks"></div></details></section>
+<section class="panel" id="route-panel" role="tabpanel" aria-labelledby="tab-route" hidden>
+<div class="route-heading"><h2>多视角采样路线</h2><span id="routeSource" class="muted">选一个已生成的建图计划</span></div>
+<h3>采样配置</h3><dl id="routeDetails" class="route-config"></dl>
+<div class="columns route-layout">
+  <div>
+    <div class="route-toolbar"><h3>可达区域与访问顺序</h3><button id="routeZoom" type="button" hidden>查看完整地图</button></div>
+    <div class="route-stage"><svg id="routeSvg" role="img" aria-label="SLAM 底图、可达区域、访问顺序和所选采样点的拍摄朝向"></svg><div id="routeEmpty" class="route-empty">没有已保存的采样规划</div></div>
+    <div class="legend route-legend"><span id="routeReachableKey"><i class="route-key"></i>可达区域</span><span><i class="route-key order"></i>访问顺序示意</span><span><i class="route-key heading">➝</i>所选点拍摄朝向</span><span><i class="route-key start"></i>规划起点</span></div>
+  </div>
+  <div>
+    <div class="route-toolbar"><h3>采样点与拍摄朝向</h3><span class="muted">地图 +X 为 0°，逆时针为正</span></div>
+    <div class="table-wrap route-points"><table><thead><tr><th>访问顺序</th><th>坐标 x、y（m）</th><th>计划朝向</th><th>状态</th></tr></thead><tbody id="routePoints"></tbody></table></div>
+    <p id="routeSelected" class="route-selected"></p><div id="bearings" class="bearing-list"></div>
+  </div>
+</div>
+<details class="route-photo-details"><summary>查看所选点的采集结果</summary><p id="photoNote" class="muted"></p><div id="photos" class="photos"></div><div class="table-wrap"><table><thead><tr><th>帧 / 时间</th><th>实际位姿 x、y、yaw</th><th>点位 / 视角 / 阶段</th></tr></thead><tbody id="observations"></tbody></table></div></details>
+</section>
+<section class="panel" id="resource-panel" role="tabpanel" aria-labelledby="tab-resource" hidden><h2>相机资源与保存队列</h2><div class="resource"><strong>头部相机，同一管线</strong><span aria-hidden="true">→</span><div class="consumers"><span>任务观察</span><span>录像</span><span>RGB-D 采样 → 保存队列</span></div></div><div class="statgrid" id="resourceStats"></div><p id="activeOperations" class="event-summary">没有记录</p><p id="journalHealth" class="muted"></p><h3>相机访问和保存时间线</h3><div class="table-wrap"><table><thead><tr><th>时间</th><th>操作 / 使用者</th><th>等待 / 耗时</th><th>队列 / 结果</th></tr></thead><tbody id="resourceEvents"></tbody></table></div><details><summary>查看跳帧、延迟和异常的详细原因</summary><div id="resourceDiagnostics"></div></details></section>
+<section class="panel" id="materials-panel" role="tabpanel" aria-labelledby="tab-materials" hidden><h2>测试报告取证材料</h2><ul class="notes"><li>R_F_5：分别保存图像启用、语音采集、输入状态和实际异常回退的界面。不存在的历史记录不能补成成功。</li><li>R_F_7：保存同一建图计划的底图、可达区域、点位顺序、计划方向，以及执行后真实照片和位姿。沿途采样不等于主动多点多朝向规划。</li><li>R_F_8：保存录像与采样共享相机的时间线、队列当前占用和峰值、等待时间及跳帧记录。未记录过的积压或异常显示“未记录”。</li><li>数量证据需使用同一数据集、版本、过滤条件与去重口径提供前端总数和数据库查询。不把当前机器人导航地图数量当作完整数据集容量。</li><li>文档要求空间拟物体 ≥1000、语义实体 ≥10万；会议纪要中的“数量一致”口径仍需确认。本页不修改数据或显示数字来达标。</li><li>动态维护取证需使用真实观测、局部图审核、合并前后版本及变更记录。服务器配置与网络拓扑另从真实部署环境读取，隐去密码、密钥和令牌。</li></ul><p>建议先暂停刷新固定当前界面，再截图并导出同一份原始记录。测试模式和记录缺口提示必须保留。</p></section>
+<footer id="footer">详细操作显示最近记录窗口（最多80条），导出与当前显示范围一致，不是全部日志。历史未记录不代表零次或成功。只查看归档证据，不重新打开相机、麦克风或执行任务。</footer>
+</main>
+<script>
+(()=>{
+  const el=id=>document.getElementById(id), query=new URLSearchParams(location.search);
+  const focusRoute=query.get('tab')==='route' && Boolean(query.get('mapping_id'));
+  let cid=query.get('conversation_id')||'',tid=query.get('task_id')||'inputs',sid=query.get('mapping_id')||'',paused=false,busy=false,last=null,tab='input',pointIndex=null,lastRouteKey=null,fullMap=false;
+  const labels={input_started:'输入启用',input_completed:'输入处理完成',input_failed:'输入处理失败',image_saved:'图像已保存',voice_result:'语音处理结果',voice_recording:'浏览器已开始录音',voice_permission_requested:'浏览器请求麦克风',voice_permission_denied:'浏览器麦克风授权被拒',voice_uploading:'浏览器停止录音并上传',voice_canceled:'浏览器取消录音',voice_failed:'浏览器语音输入失败',audio_uploaded:'服务器已接收录音',camera_requested:'请求相机',camera_acquired:'取得相机使用权',camera_released:'释放相机',camera_deferred:'相机忙，延迟采样',camera_failed:'相机采集异常',camera_frame:'实际相机帧',video_paused:'录像已暂停并让出相机',video_resumed:'录像已恢复共享读取',input_canceled:'本次输入已取消',camera_canceled:'本次采集已取消',video_started:'录像线程启用',video_stopped:'录像结束',rgbd_started:'RGB-D采样启用',rgbd_stopped:'RGB-D采样结束',rgbd_saved:'RGB-D已保存',rgbd_skipped:'跳过不合格RGB-D',queue_enqueued:'进入保存队列',queue_dequeued:'出保存队列',queue_deferred:'保存队列满',fallback:'既定回退已记录',task_started:'机器人任务开始',task_finished:'机器人任务结束',exploration_started:'探索采集开始'};
+  const owners={image:'图像输入',voice:'语音处理',browser_voice:'浏览器录音',video:'录像',rgbd:'RGB-D',snapshot:'现场抓拍',map_sample:'建图取帧',task:'任务'};
+  const states={planned:'待执行',current:'当前点',completed:'点位流程已执行',failed:'失败',running:'执行中',captured:'采集结束',complete:'建图完成',canceled:'已取消',succeeded:'成功',stopped:'结束',capturing:'采集中'};
+  const value=(x,suffix='')=>x===null||x===undefined?'未记录':String(x)+suffix;
+  const stamp=t=>typeof t==='number'?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium',hour12:false}).format(new Date(t*1000)):'未记录';
+  const mode=m=>m==='hardware'?'硬件模式':m==='mock'?'模拟测试，非验收证据':'执行模式未记录';
+  const prettyPose=p=>Array.isArray(p)?p.map(v=>Number(v).toFixed(3)).join(', ')+'（m、m、rad）':'未记录';
+  const request=async path=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);try{const r=await fetch(path,{cache:'no-store',signal:controller.signal});const data=await r.json();if(!r.ok)throw Error(data.error||String(r.status));return data;}finally{clearTimeout(timer);}};
+  const parameters=()=>new URLSearchParams({conversation_id:cid,task_id:tid,...(sid?{mapping_id:sid}:{})});
+  function fillOptions(node,items,selected,empty){const old=[...node.options].map(o=>o.value+'|'+o.textContent).join(';');const desired=[empty,...items].map(i=>i.value+'|'+i.label).join(';');if(old!==desired){node.replaceChildren();for(const item of [empty,...items]){const o=document.createElement('option');o.value=item.value;o.textContent=item.label;node.append(o);}}node.value=selected;}
+  function fields(node,pairs){node.replaceChildren();for(const [name,text] of pairs){const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=name;dd.textContent=text;row.append(dt,dd);node.append(row);}}
+  function rows(node,records){node.replaceChildren();if(!records.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent='没有该范围的实际记录';tr.append(td);node.append(tr);return;}for(const cols of records){const tr=document.createElement('tr');for(const col of cols){const td=document.createElement('td');td.textContent=String(col);tr.append(td);}node.append(tr);}}
+  function diagnostics(node,events){node.replaceChildren();for(const e of events){const p=document.createElement('p');p.textContent=`${stamp(e.created_at)} · ${labels[e.kind]||e.kind} · ${e.details.reason||''} · ${e.details.action||''}`;node.append(p);}if(!events.length)node.textContent='当前记录窗口内没有异常或回退记录；不表示历史上从未发生。';}
+  function selectTab(name){tab=name;document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));for(const key of ['input','route','resource','materials'])el(key+'-panel').hidden=key!==name;if(name==='route')drawRoute();}
+  function renderInput(data){const events=data.telemetry.events,active=data.telemetry.active;const photo=events.find(e=>e.kind==='image_saved');const image=events.find(e=>e.details.owner==='image')||events.find(e=>e.kind==='camera_frame');const voice=events.find(e=>['voice','browser_voice'].includes(e.details.owner));el('imageState').textContent=active.some(e=>['image','snapshot','video','map_sample','rgbd'].includes(e.details.owner))?'相机输入正在使用':image?labels[image.kind]||image.kind:'未记录图像输入';el('voiceState').textContent=voice?labels[voice.kind]||voice.kind:'未记录语音输入';const dimensions=events.find(e=>e.kind==='camera_frame');fields(el('imageDetails'),[['记录时间',stamp(image?.created_at)],['实际设备序列号',value(dimensions?.details.camera_serial)],['最新取帧尺寸',dimensions?`${value(dimensions.details.width)} × ${value(dimensions.details.height)}`:'未记录'],['图像归档时间',stamp(photo?.created_at??data.capture?.observations?.at(-1)?.timestamp??data.route?.observations?.at(-1)?.timestamp)],['输入结果',(photo||data.capture?.observations?.length||data.route?.observations?.length)?'采集文件已归档':'本范围未记录保存结果']]);fields(el('voiceDetails'),[['记录时间',stamp(voice?.created_at)],['来源',voice?(voice.details.source==='browser_reported'?'浏览器上报':'服务器实际处理记录'):'未记录'],['识别字符数',value(events.find(e=>e.kind==='voice_result')?.details.characters)]]);const url=photo?.details.image_url||data.capture?.observations?.at(-1)?.image_url||data.route?.observations?.at(-1)?.image_url;const safeUrl=url&&(/^\/captures\/[0-9a-f]{32}\.jpg$/.test(url)||url.startsWith('/api/perception/asset?'));el('imagePreview').hidden=!safeUrl;if(safeUrl&&el('imagePreview').getAttribute('src')!==url)el('imagePreview').src=url;rows(el('inputEvents'),events.filter(e=>/^(input_|image_|voice_|audio_)/.test(e.kind)).slice(0,30).map(e=>[stamp(e.created_at),labels[e.kind]||e.kind,`${e.details.source==='browser_reported'?'浏览器上报':'服务器记录'} / ${mode(e.mode)}`,e.details.characters!==undefined?`${e.details.characters}个字符`:value(e.details.duration_ms,' ms')]));diagnostics(el('inputFallbacks'),events.filter(e=>e.kind==='fallback'||e.kind==='input_failed'||e.kind==='voice_permission_denied'));}
+  function renderResources(data){const entries=data.telemetry.states,counters={},latestQueue=entries.filter(s=>s.queue).sort((a,b)=>b.updated_at-a.updated_at)[0]?.queue;for(const s of entries)for(const [key,n] of Object.entries(s.counters))counters[key]=(counters[key]||0)+n;const stats=[['队列占用',latestQueue?`${value(latestQueue.queue_current)} / ${value(latestQueue.queue_capacity)}`:'未记录'],['积压峰值',value(latestQueue?.queue_peak,'组')],['跳过建图帧',value(latestQueue?.skipped_frames??data.capture?.skipped_frames,'组')],['相机等待峰值',value(entries.some(s=>s.counters.camera_wait_max_ms!==undefined)?Math.max(...entries.map(s=>s.counters.camera_wait_max_ms||0)):undefined,' ms')]];el('resourceStats').replaceChildren();for(const [label,n] of stats){const d=document.createElement('div');d.className='stat';d.textContent=label;const b=document.createElement('b');b.textContent=n;d.append(b);el('resourceStats').append(d);}el('activeOperations').textContent=(data.telemetry_scope_note?data.telemetry_scope_note+'；':'')+(data.telemetry.active.length?'当前操作：'+data.telemetry.active.map(e=>owners[e.details.owner]||e.details.owner).join('、'):'当前没有正在使用的输入 / 相机操作；仅代表本次记录范围。');const health=data.telemetry.persistence;el('journalHealth').textContent=health.healthy?`记录写入正常；${health.pending_records}条待落盘。 `+data.telemetry.history_note:`记录存在缺口：丢失 ${value(health.dropped_records)} 条，${health.error||(health.unclean_history?'同库历史存在非正常退出，尾部记录可能缺失':'队列积压')}；不能作为完整取证证据。`;el('journalHealth').className=health.healthy?'muted':'error';const events=data.telemetry.events.filter(e=>/^(camera_|queue_|rgbd_|video_|fallback)/.test(e.kind));rows(el('resourceEvents'),events.filter(e=>e.kind!=='camera_frame').slice(0,40).map(e=>[stamp(e.created_at),`${labels[e.kind]||e.kind} / ${owners[e.details.owner]||'共享帧'}`,e.details.wait_ms!==undefined?`${e.details.wait_ms} ms 等待`:value(e.details.duration_ms,' ms'),e.details.queue_current!==undefined?`${e.details.queue_current}/${e.details.queue_capacity}组`:e.kind==='fallback'?'回退已执行':e.kind==='camera_failed'?'失败，详见诊断':mode(e.mode)]));diagnostics(el('resourceDiagnostics'),events.filter(e=>['rgbd_skipped','camera_failed','queue_deferred','camera_deferred','fallback'].includes(e.kind)));}
+  const degrees=theta=>Math.round(theta*1800/Math.PI)/10+'°';
+
+  function renderRoute(data) {
+    const {route,capture}=data;
+    const points=route?.waypoints||[];
+    if(!points.some(p=>p.point_index===pointIndex)) pointIndex=points[0]?.point_index??null;
+    const selected=points.find(p=>p.point_index===pointIndex);
+    const options=route?.options||{};
+    const count=points.reduce((sum,p)=>sum+p.headings_rad.length,0);
+    el('routeSource').textContent=route
+      ? [route.name,states[route.status]||route.status,route.created_at?stamp(route.created_at):''].filter(Boolean).join(' · ')
+      : '在自动探索建图里计算路线后，可查看对应的采样计划。';
+    fields(el('routeDetails'),route?[
+      ['采样点上限',value(options.max_points,' 个')],['采样间距',value(options.point_spacing,' m')],
+      ['朝向间隔',value(options.heading_step_deg,'°')],['每点视角',value(points[0]?.headings_rad.length,' 个')],
+      ['机器人半径',value(options.robot_radius,' m')],['安全余量',value(options.safety_margin,' m')],
+      ['到点稳定',value(options.settle_time,' s')],['计划采集',`${points.length} 点 / ${count} 组`],
+    ]:[]);
+    const table=el('routePoints');
+    table.replaceChildren();
+    for(const point of points) {
+      const row=table.insertRow();
+      const active=point.point_index===pointIndex;
+      row.classList.toggle('selected',active);
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='route-point-button';
+      button.textContent=`第 ${point.order} 点`;
+      button.setAttribute('aria-current',String(active));
+      button.addEventListener('click',()=>{
+        pointIndex=point.point_index;
+        const previousScroll=table.closest('.route-points').scrollTop;
+        renderRoute(last);
+        table.closest('.route-points').scrollTop=previousScroll;
+        table.querySelector('[aria-current="true"]')?.focus({preventScroll:true});
+      });
+      row.insertCell().append(button);
+      row.insertCell().textContent=point.xy.map(v=>Number(v).toFixed(2)).join(', ');
+      const headings=point.headings_rad.map(degrees);
+      const angleCell=row.insertCell();
+      if(headings.length<=8) angleCell.textContent=headings.join(' / ');
+      else {
+        const details=document.createElement('details');
+        details.style.margin='0';
+        const summary=document.createElement('summary');
+        summary.textContent=`${headings.length} 个朝向`;
+        details.append(summary,headings.join(' / '));
+        angleCell.append(details);
+      }
+      row.insertCell().textContent=states[point.status]||point.status;
+    }
+    if(!points.length) rows(table,[]);
+    el('routeSelected').textContent=selected?`第 ${selected.order} 点 · 计划拍摄顺序`:'';
+    el('routeReachableKey').hidden=!route?.reachable_mask_available;
+    el('bearings').replaceChildren();
+    for(const [i,angle] of (selected?.headings_rad||[]).entries()){
+      const span=document.createElement('span');
+      span.textContent=`${i+1}. ${degrees(angle)}`;
+      el('bearings').append(span);
+    }
+    let observations=route?.observations||capture?.observations||[];
+    if(route&&selected) observations=observations.filter(o=>o.explore_point===selected.point_index);
+    el('photoNote').textContent=observations.length
+      ? `已读取 ${observations.length} 条采集记录${route?.observations_partial||capture?.observations_partial?'（最近归档范围）':''}。`
+      : '当前范围还没有可查看的采集照片。';
+    el('photos').replaceChildren();
+    for(const o of observations.slice(-6)){
+      const fig=document.createElement('figure'),img=document.createElement('img'),cap=document.createElement('figcaption');
+      img.loading='lazy';
+      img.src=o.image_url;
+      img.alt=`采集帧 ${o.frame_id}`;
+      cap.textContent=`帧 ${o.frame_id} · ${stamp(o.timestamp)}`;
+      fig.append(img,cap);el('photos').append(fig);
+    }
+    rows(el('observations'),observations.slice(-12).reverse().map(o=>[
+      `${o.frame_id} / ${stamp(o.timestamp)}`,prettyPose(o.chassis_xyz),
+      route&&selected&&Number.isInteger(o.heading_index)?`第 ${selected.order} 点 / 第 ${o.heading_index+1} 个朝向`:o.capture_phase||'未记录',
+    ]));
+    drawRoute();
+  }
+
+  function drawRoute() {
+    if(el('route-panel').hidden) return;
+    const svg=el('routeSvg'),empty=el('routeEmpty'),zoom=el('routeZoom');
+    svg.replaceChildren();
+    zoom.hidden=true;
+    const route=last?.route,dims=route?.map_dimensions;
+    const res=Number(route?.map?.resolution),origin=route?.map?.origin;
+    if(!route||!dims||!route.map_asset_available||!(res>0)||!Array.isArray(origin)){
+      empty.hidden=false;
+      empty.textContent=route?'该计划缺少可绘制的底图或地图标定':'没有已保存的采样规划';
+      return;
+    }
+    empty.hidden=true;
+    zoom.hidden=!route.waypoints.length;
+    zoom.textContent=fullMap?'查看采样区域':'查看完整地图';
+    const [w,h]=dims, yaw=Number(origin[2]||0),c=Math.cos(yaw),s=Math.sin(yaw);
+    const make=(name,attrs)=>{
+      const node=document.createElementNS('http://www.w3.org/2000/svg',name);
+      for(const [key,v] of Object.entries(attrs)) node.setAttribute(key,String(v));
+      return node;
+    };
+    const xy=p=>{
+      const dx=p[0]-origin[0],dy=p[1]-origin[1];
+      return [(c*dx+s*dy)/res,h-(-s*dx+c*dy)/res];
+    };
+    const waypoints=route.waypoints.map(p=>xy(p.xy));
+    const start=route.initial_pose?.length>=2?xy(route.initial_pose):null;
+    const positions=start?[start,...waypoints]:waypoints;
+    let view=[0,0,w,h];
+    if(!fullMap&&positions.length){
+      const padding=Math.max(1.8/res,44);
+      const xs=positions.map(p=>p[0]),ys=positions.map(p=>p[1]);
+      const x=Math.max(0,Math.min(...xs)-padding),y=Math.max(0,Math.min(...ys)-padding);
+      const right=Math.min(w,Math.max(...xs)+padding),bottom=Math.min(h,Math.max(...ys)+padding);
+      if(right>x&&bottom>y) view=[x,y,right-x,bottom-y];
+    }
+    svg.setAttribute('viewBox',view.join(' '));
+    const unit=1/Math.min(Math.max(1,svg.clientWidth)/view[2],Math.max(1,svg.clientHeight)/view[3]);
+    svg.append(make('image',{href:route.map_url,width:w,height:h}));
+    if(route.reachable_mask_available) svg.append(make('image',{href:route.reachable_url,width:w,height:h}));
+    const pointList=points=>points.map(p=>p.join(',')).join(' ');
+    const stroke=(path,color,weight,extra={})=>make('polyline',{
+      points:pointList(path),fill:'none',stroke:color,'stroke-width':weight,'vector-effect':'non-scaling-stroke',...extra,
+    });
+    svg.append(stroke(positions,'#955012',2.4,{'stroke-dasharray':'6 4'}));
+    if(start) svg.append(make('circle',{cx:start[0],cy:start[1],r:5*unit,fill:'#253b49',stroke:'white','stroke-width':2,'vector-effect':'non-scaling-stroke'}));
+
+    const selected=route.waypoints.findIndex(p=>p.point_index===pointIndex);
+    if(selected>=0){
+      const [x,y]=waypoints[selected],headings=route.waypoints[selected].headings_rad;
+      const arrowLength=Math.min(38,245/Math.max(1,headings.length/2));
+      for(const [i,theta] of headings.entries()){
+        const a=theta-yaw,dx=Math.cos(a),dy=-Math.sin(a);
+        const end=[x+arrowLength*unit*dx,y+arrowLength*unit*dy];
+        svg.append(stroke([[x,y],end],'#0b6860',1.8),
+          stroke([[end[0]-7*unit*dx+3.5*unit*dy,end[1]-7*unit*dy-3.5*unit*dx],end,[end[0]-7*unit*dx-3.5*unit*dy,end[1]-7*unit*dy+3.5*unit*dx]],'#0b6860',1.8));
+        if(headings.length<=8){
+          const label=make('text',{x:end[0]+9*unit*dx,y:end[1]+9*unit*dy,fill:'#0b6860','font-size':10*unit,'text-anchor':'middle','dominant-baseline':'central','paint-order':'stroke',stroke:'white','stroke-width':3*unit});
+          label.textContent=String(i+1);
+          svg.append(label);
+        }
+      }
+    }
+    for(const [order,[x,y]] of waypoints.entries()){
+      const active=order===selected;
+      svg.append(make('circle',{cx:x,cy:y,r:10*unit,fill:active?'#0b6860':'white',stroke:active?'white':'#0b6860','stroke-width':2,'vector-effect':'non-scaling-stroke'}));
+      const label=make('text',{x,y,fill:active?'white':'#0b6860','font-size':11*unit,'font-weight':'bold','text-anchor':'middle','dominant-baseline':'central'});
+      label.textContent=String(order+1);
+      svg.append(label);
+    }
+  }
+  function render(data){last=data;el('export').disabled=false;fillOptions(el('task'),data.tasks.map(t=>({value:t.id,label:`${t.instruction||t.id} · ${states[t.status]||t.status}`})),tid,{value:'inputs',label:'本会话即时输入'});fillOptions(el('mapping'),data.mapping_sessions.map(s=>({value:s.id,label:`${s.name||s.id} · ${states[s.status]||s.status}`})),sid,{value:'',label:'未选择共享建图计划'});el('identity').textContent=`会话 ${data.conversation_id} · 任务 ${data.task_id||'即时输入'} · 状态 ${states[data.task_status]||data.task_status||'—'} · 当前服务源码指纹 ${data.source_revision||'未记录'} · 当前地图版本 ${data.map.snapshot||'未记录'} · 读取时间 ${stamp(data.captured_at)}`;const warnings=[];if(data.mode==='mock'||(data.telemetry.events.some(e=>e.mode==='mock')||data.telemetry.states.some(s=>s.observed_modes?.includes('mock')))||data.route?.mode==='mock')warnings.push('含模拟测试记录，不能作为真实硬件验收证据。');if(data.route&&data.route.mode==='unrecorded')warnings.push('历史建图任务未记录执行模式，不能仅凭图片判定真实硬件测试。');if(data.capture?.capture_mode==='validation_only')warnings.push('本任务保存的是验证批次，不代表建图校验通过或地图已更新。');el('modeWarning').hidden=!warnings.length;el('modeWarning').textContent=warnings.join(' ');renderInput(data);renderResources(data);const routeKey=JSON.stringify({route:data.route,capture:data.capture,map:data.map});if(routeKey!==lastRouteKey){lastRouteKey=routeKey;renderRoute(data);}}
+  async function refresh(){if(busy||!cid)return;busy=true;const key=String(parameters()),wasPaused=paused;try{const data=await request('/api/perception?'+key);if(key!==String(parameters())||(paused&&!wasPaused))return;render(data);el('connection').textContent=paused?'已暂停自动刷新，当前显示已读取的真实记录':'已连接 · 每2秒读取一次已有记录';el('connection').className='muted';}catch(e){el('connection').textContent=`读取失败：${e.message}。保留上次画面（非实时）；没有触发任何采集或移动。`;el('connection').className='error';}finally{busy=false;if(key!==String(parameters())&&cid)refresh();}}
+  function clearEvidenceView(){last=null;lastRouteKey=null;el('export').disabled=true;el('identity').textContent='读取新选择范围，旧范围的数据已清除';el('imageState').textContent='未记录';el('voiceState').textContent='未记录';el('imagePreview').hidden=true;el('routeSvg').replaceChildren();el('routeEmpty').hidden=false;el('routeEmpty').textContent='等待读取所选范围';for(const name of ['imageDetails','voiceDetails','routeDetails','photos','resourceStats','bearings','inputEvents','resourceEvents','routePoints','observations','inputFallbacks','resourceDiagnostics'])el(name).replaceChildren();}
+  async function initialize(){try{const data=await request('/api/conversations');fillOptions(el('conversation'),data.conversations.map(c=>({value:c.id,label:c.title||c.id})),cid,{value:'',label:'请选择会话'});if(!data.conversations.some(c=>c.id===cid)){cid='';el('connection').textContent='请选择实际会话后读取记录';}await refresh();}catch(e){el('connection').textContent='连接失败：'+e.message;}}
+  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>selectTab(b.dataset.tab)));
+  el('conversation').addEventListener('change',()=>{cid=el('conversation').value;tid='inputs';sid='';clearEvidenceView();refresh();});
+  el('task').addEventListener('change',()=>{tid=el('task').value;clearEvidenceView();refresh();});
+  el('mapping').addEventListener('change',()=>{sid=el('mapping').value;pointIndex=null;fullMap=false;clearEvidenceView();refresh();});
+  el('routeZoom').addEventListener('click',()=>{fullMap=!fullMap;drawRoute();});
+  if(query.get('tab')==='route') selectTab('route');
+  if(focusRoute) document.body.classList.add('route-focused');
+  el('pause').addEventListener('click',()=>{paused=!paused;el('pause').textContent=paused?'继续刷新':'暂停刷新';el('connection').textContent=paused?'已固定当前显示，适合截图并导出同一份原始记录':'自动刷新已恢复';if(!paused)refresh();});el('refresh').addEventListener('click',refresh);el('print').addEventListener('click',()=>{paused=true;el('pause').textContent='继续刷新';window.print();});el('export').addEventListener('click',()=>{if(!last)return;const url=URL.createObjectURL(new Blob([JSON.stringify(last,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=`perception-${last.task_id||last.conversation_id}-${Math.floor(last.captured_at)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});new ResizeObserver(()=>{if(tab==='route')drawRoute();}).observe(el('routeSvg'));setInterval(()=>{if(!paused&&!document.hidden)refresh();},2000);initialize();
+})();
+</script></body></html>

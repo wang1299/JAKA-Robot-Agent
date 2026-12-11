@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>建图工作台 · JAKA</title>
+  <link rel="stylesheet" href="/mapping.css">
+  <script src="/mapping.js" defer></script>
+  <script src="/mapping-drive.js" defer></script>
+  <script src="/mapping-annotations.js" defer></script>
+  <script src="/mapping-review.js" defer></script>
+  <script src="/mapping-rgbd.js" defer></script>
+  <script src="/mapping-operations.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <a class="brand" href="/mapping" aria-label="JAKA 建图工作台"><span class="brand-icon" aria-hidden="true">⌖</span>JAKA<span class="brand-divider"></span>建图工作台</a>
+      <nav aria-label="相关工具">
+        <a id="independent-photo" href="/">独立拍照</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="session" aria-labelledby="title">
+      <div>
+        <h1 id="title">现场建图采集</h1>
+        <p id="batch" class="session-meta">启动后创建独立的雷达与 RGB-D 批次</p>
+      </div>
+      <div class="commands">
+        <label class="scan-scale" for="scan-resolution">地图分辨率 <select id="scan-resolution"><option value="0.03">3 cm</option><option value="0.05" selected>5 cm</option><option value="0.10">10 cm</option></select></label>
+        <button id="photo" class="button" type="button" disabled>拍摄一组</button>
+        <button id="start" class="button primary" type="button" disabled>开始采集</button>
+        <button id="scan-checkpoint" class="button" type="button" hidden>保存检查点</button>
+        <button id="stop" class="button stop" type="button" hidden>结束并封存</button>
+      </div>
+    </section>
+
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <div class="workspace">
+      <section class="card map-card" aria-labelledby="map-title">
+        <header class="card-head">
+          <div><h2 id="map-title">实时二维 SLAM</h2><p id="slam-tracking">等待激光与里程计</p></div>
+          <span id="run-status" class="pill"><i></i>待开始</span>
+        </header>
+        <div class="map-tools" role="group" aria-label="地图工具">
+          <label><input id="layer-grid" type="checkbox" checked> 占据地图</label>
+          <label><input id="layer-scan" type="checkbox" checked> 激光</label>
+          <label><input id="layer-trail" type="checkbox" checked> 轨迹</label>
+          <label><input id="follow" type="checkbox"> 跟踪</label>
+          <button id="measure" class="button" type="button" aria-pressed="false">测距</button>
+          <button id="measure-reset" class="button" type="button" hidden>清空测距</button>
+          <output id="measure-value" aria-live="polite"></output>
+        </div>
+        <div class="map-board">
+          <canvas id="map" aria-label="实时占据地图、激光、机器人位置和轨迹"></canvas>
+          <div id="empty-map" class="empty-map">开始采集后实时生成二维占据地图</div>
+          <div class="legend"><span><i class="occupied"></i>障碍</span><span><i class="free"></i>已扫过</span><span><i class="laser"></i>激光点</span><span><i class="trail"></i>轨迹</span><span><i class="robot"></i>机器人</span></div>
+          <div class="zoom" role="group" aria-label="地图缩放">
+            <button type="button" id="zoom-in" aria-label="放大">+</button>
+            <button type="button" id="zoom-out" aria-label="缩小">−</button>
+            <button type="button" id="zoom-reset" aria-label="适应轨迹">⌖</button>
+          </div>
+          <span id="scale" class="scale" hidden></span>
+        </div>
+        <div class="metrics">
+          <div><span>激光匹配 / 处理帧</span><strong id="scans">0 / 0</strong></div>
+          <div><span>回环纠偏</span><strong id="closures">0</strong></div>
+          <div><span>累计轨迹</span><strong id="distance">0.00 <small>m</small></strong></div>
+          <div><span>录制时长</span><strong id="elapsed">00:00</strong></div>
+        </div>
+      </section>
+
+      <section class="card drive-card" aria-labelledby="drive-title">
+        <header class="card-head compact">
+          <h2 id="drive-title">底盘控制</h2>
+          <span id="drive-link" class="pill"><i></i>检测中</span>
+        </header>
+        <dl class="drive-telemetry">
+          <div><dt>电量</dt><dd id="drive-power">—</dd></div>
+          <div><dt>移动状态</dt><dd id="drive-motion">—</dd></div>
+          <div><dt>急停</dt><dd id="drive-estop">—</dd></div>
+        </dl>
+        <label class="drive-profile" for="drive-profile">速度
+          <select id="drive-profile">
+            <option value="fine">精细 · 0.12 m/s</option>
+            <option value="mapping" selected>建图 · 0.35 m/s</option>
+            <option value="travel">巡航 · 0.45 m/s</option>
+            <option value="custom">自定义</option>
+          </select>
+        </label>
+        <div id="drive-custom" class="review-fields drive-custom" hidden>
+          <label>直行（m/s）<input id="drive-linear" type="number" min="0.08" max="0.45" step="0.01" value="0.35" required></label>
+          <label>旋转（rad/s）<input id="drive-angular" type="number" min="0.15" max="0.80" step="0.01" value="0.65" required></label>
+        </div>
+        <div class="drive-pad" role="group" aria-label="移动方向">
+          <button class="drive-key up" data-direction="w" type="button" aria-label="前进 W" disabled><b>↑</b><kbd>W</kbd></button>
+          <button class="drive-key left" data-direction="a" type="button" aria-label="左转 A" disabled><b>↶</b><kbd>A</kbd></button>
+          <button class="drive-key neutral" id="drive-neutral" type="button" aria-label="停车" disabled><b>■</b><small>停车</small></button>
+          <button class="drive-key right" data-direction="d" type="button" aria-label="右转 D" disabled><b>↷</b><kbd>D</kbd></button>
+          <button class="drive-key down" data-direction="s" type="button" aria-label="后退 S" disabled><b>↓</b><kbd>S</kbd></button>
+        </div>
+        <div class="drive-actions">
+          <button id="drive-start" class="button primary" type="button" disabled>启用控制</button>
+          <button id="drive-end" class="button stop" type="button" hidden>结束控制</button>
+        </div>
+        <p class="drive-hint" id="drive-hint" role="status">按住 W/A/S/D 移动，松键停车。</p>
+      </section>
+
+      <aside class="side">
+        <section class="card" aria-labelledby="camera-title">
+          <header class="card-head">
+            <div><h2 id="camera-title">RGB-D 相机</h2><p>最近保存的彩色图与深度图</p></div>
+            <span id="camera-status" class="pill"><i></i>检测中</span>
+          </header>
+          <div class="camera-viewport">
+            <div id="empty-camera" class="empty-camera"><span aria-hidden="true">▣</span>等待有效的采集帧</div>
+            <img id="camera-image" alt="同一组 RGB 和伪彩深度预览" hidden>
+            <img id="camera-live-image" alt="树莓派实时彩色和伪彩深度画面" hidden>
+          </div>
+          <div id="image-labels" class="image-labels" hidden><span>彩色图</span><span>深度图</span></div>
+          <div class="camera-meta"><span>已保存 <b id="photo-count">0</b> 组</span><span id="camera-note"></span></div>
+          <div id="camera-live-tools" class="camera-live-tools" hidden>
+            <div>
+              <button id="camera-live-toggle" class="button" type="button" aria-pressed="false">实时预览</button>
+              <button id="camera-video-toggle" class="button" type="button">录制 RGB-D</button>
+            </div>
+            <p id="camera-live-status" role="status"></p>
+            <p id="camera-video-status" role="status"></p>
+            <div class="camera-recordings" id="camera-recordings"></div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="rule-title">
+          <header class="card-head compact">
+            <h2 id="rule-title">自动采样</h2>
+            <label class="toggle" aria-label="启用自动采样"><input type="checkbox" id="auto" checked><span></span></label>
+          </header>
+          <div class="rule-body">
+            <label id="capture-mode-setting" hidden>触发方式
+              <select id="capture-mode">
+                <option value="pose">按位移和转角</option>
+                <option value="interval" selected>按时间间隔</option>
+              </select>
+            </label>
+            <div id="pose-capture-settings">
+              <label>位移 <span><input id="step-distance" type="number" min="0.1" max="2" step="0.05" value="0.35" required> m</span></label>
+              <label>转角 <span><input id="step-turn" type="number" min="5" max="90" step="1" value="18" required> °</span></label>
+            </div>
+            <label id="interval-capture-settings" hidden>拍照间隔
+              <span><input id="capture-interval" type="number" min="1" max="60" step="1" value="1" required> 秒</span>
+            </label>
+            <p id="capture-rule">移动或转向达到设定值时保存一组 RGB-D。</p>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="files-title">
+          <header class="card-head compact"><h2 id="files-title">批次文件</h2><span id="file-status" class="quiet">待封存</span></header>
+          <div class="file-body">
+            <p id="file-note">结束后保存雷达、里程计、坐标变换和图像索引。</p>
+            <div id="downloads" hidden>
+              <a id="map-png" hidden>地图 PNG</a><a id="map-yaml" hidden>地图 YAML</a>
+              <a id="slam-trajectory" hidden>SLAM 轨迹</a>
+              <a id="manifest">批次清单</a><a id="record">雷达与位姿</a><a id="metadata" hidden>图像索引</a>
+            </div>
+          </div>
+        </section>
+
+        <details id="chassis-catalog" class="card catalog">
+          <summary>底盘地图与点位</summary>
+          <div class="catalog-body">
+            <p id="catalog-state" role="status">展开读取底盘记录</p>
+            <p id="catalog-map"></p>
+            <ul id="catalog-maps" aria-label="底盘地图"></ul>
+            <ul id="catalog-markers" aria-label="地图点位"></ul>
+            <div class="review-fields">
+              <label>地图<select id="catalog-map-select"></select></label>
+              <label>楼层<select id="catalog-floor-select"></select></label>
+            </div>
+            <div class="review-actions">
+              <button id="catalog-switch" class="button" type="button" disabled>切换底盘地图</button>
+              <button id="catalog-copy" class="button" type="button" disabled>打开当前底盘图</button>
+            </div>
+            <p id="catalog-operation" role="status"></p>
+            <button id="catalog-refresh" class="button" type="button">重新读取</button>
+          </div>
+        </details>
+        <details id="workbench-diagnostics" class="card catalog">
+          <summary>底盘状态与传感器</summary>
+          <div class="catalog-body">
+            <dl id="workbench-readings" class="diagnostic-values"></dl>
+            <p id="workbench-sensors" role="status"></p>
+            <div class="review-actions">
+              <button class="button stop" id="workbench-soft-stop" type="button" disabled>触发软急停</button>
+              <button class="button" id="workbench-release-stop" type="button" disabled>解除软急停</button>
+            </div>
+            <p id="workbench-stop-result" role="status"></p>
+            <nav id="vendor-maintenance" class="review-actions" aria-label="原厂运维工具"></nav>
+          </div>
+        </details>
+      </aside>
+    </div>
+
+    <section class="card review-workspace" aria-labelledby="review-title">
+      <header class="card-head">
+        <div><h2 id="review-title">封存地图</h2><p id="review-version"></p></div>
+        <div class="review-batches">
+          <label for="review-batch">批次</label>
+          <select id="review-batch"></select>
+          <button class="button" id="review-refresh" type="button">刷新批次</button>
+        </div>
+      </header>
+      <div class="review-content">
+        <div>
+          <div class="review-modes" role="group" aria-label="地图操作">
+            <button class="button" data-review-mode="resume" type="button">续扫起点</button>
+            <button class="button" data-review-mode="edit" type="button">修图</button>
+            <button class="button" data-review-mode="localize" type="button">校正定位</button>
+            <button class="button" data-review-mode="navigate" type="button">导航目标</button>
+            <button class="button" data-review-mode="annotations" type="button">点位与通行规则</button>
+          </div>
+          <div class="map-tools review-layers" role="group" aria-label="封存地图图层">
+            <label><input id="review-layer-annotations" type="checkbox" checked> 标注</label>
+            <label><input id="review-layer-plan" type="checkbox" checked> 全局路径</label>
+            <label><input id="review-layer-particles" type="checkbox"> 定位粒子</label>
+          </div>
+          <div class="review-board">
+            <canvas id="review-map" aria-label="封存地图，可修图并选择位置与朝向"></canvas>
+            <div id="review-empty">选择一个封存批次查看地图</div>
+          </div>
+        </div>
+        <div class="review-controls">
+          <p id="review-hint"></p>
+          <div id="review-pose" class="review-fields">
+            <label>X（米）<input id="review-x" type="number" step="any"></label>
+            <label>Y（米）<input id="review-y" type="number" step="any"></label>
+            <label>朝向（°）<input id="review-yaw" type="number" step="any"></label>
+          </div>
+          <div id="review-edit" hidden>
+            <div class="review-fields">
+              <label>笔刷<select id="review-brush"><option value="occupied">画障碍</option><option value="free">擦成空闲</option><option value="unknown">恢复未知</option></select></label>
+              <label>笔划<select id="review-stroke"><option value="freehand">自由绘制</option><option value="line">直线</option></select></label>
+              <label>半径（像素）<input id="review-radius" type="number" min="1" max="30" value="3" step="1"></label>
+            </div>
+            <div class="review-actions">
+              <button class="button" id="review-undo" type="button">撤销</button>
+              <button class="button" id="review-redo" type="button">重做</button>
+              <button class="button" id="review-original" type="button">恢复原图</button>
+            </div>
+          </div>
+          <section id="review-annotation-panel" class="review-annotations" hidden aria-label="编辑地图标注">
+            <div class="review-fields">
+              <label>图层<select id="annotation-kind"><option value="point">点位</option><option value="wall">禁行线</option><option value="zone">区域</option><option value="route">预设路径</option></select></label>
+              <label>选择标注<select id="annotation-list"><option value="">新建</option></select></label>
+              <label>名称<input id="annotation-name" type="text" maxlength="40" required></label>
+              <label>属性<select id="annotation-type"></select></label>
+              <label id="annotation-yaw-field">朝向（°）<input id="annotation-yaw" type="number" step="any" value="0"></label>
+              <label id="annotation-ratio-field" hidden>限速（%）<input id="annotation-ratio" type="number" min="10" max="100" value="60"></label>
+              <label>备注<input id="annotation-note" type="text" maxlength="180"></label>
+              <label>编辑顶点<select id="annotation-vertices"><option value="">追加顶点</option></select></label>
+            </div>
+            <div class="review-actions">
+              <button class="button" id="annotation-remove-vertex" type="button">删除顶点</button>
+              <button class="button" id="annotation-insert-vertex" type="button" aria-pressed="false">插入顶点</button>
+              <button class="button" id="annotation-clear" type="button">清空草稿</button>
+            </div>
+            <div class="review-actions">
+              <button class="button primary" id="annotation-save" type="button">保存标注</button>
+              <button class="button" id="annotation-delete" type="button">删除</button>
+              <button class="button" id="annotation-target" type="button">设为导航目标</button>
+            </div>
+            <div class="review-actions">
+              <button class="button" id="annotation-publish" type="button">发布到底盘</button>
+              <button class="button" id="annotation-unpublish" type="button">从底盘撤回</button>
+            </div>
+            <p id="annotation-status" role="status"></p>
+          </section>
+          <div class="review-actions">
+            <button class="button primary" id="review-submit" type="button">开始续扫</button>
+            <button class="button stop" id="review-cancel" type="button" hidden>取消导航</button>
+          </div>
+          <p id="review-navigation" role="status" hidden></p>
+          <div class="review-actions">
+            <button class="button" id="review-check" type="button" disabled>检查地图</button>
+            <a class="button" id="review-download" hidden>下载当前地图 PNG</a>
+            <a class="button" id="annotation-download" hidden download>导出标注</a>
+          </div>
+          <div class="review-publication">
+            <h3>底盘地图</h3>
+            <div class="review-fields">
+              <label>地图名<input id="review-name" type="text" maxlength="36" pattern="[A-Za-z0-9_]+" required></label>
+              <label>楼层<input id="review-floor" type="number" min="-99" max="999" value="3" required></label>
+            </div>
+            <button class="button" id="review-activate" type="button">导入并启用</button>
+            <p id="review-published"></p>
+          </div>
+          <p id="review-status" role="status"></p>
+          <div class="camera-recordings" id="review-recordings"></div>
+          <details id="map-raster-tools">
+            <summary>导入与合并地图</summary>
+            <div class="raster-tool-panel">
+              <h3>导入占据图 PNG</h3>
+              <label>地图文件<input id="raster-file" type="file" accept="image/png,.png"></label>
+              <div class="review-fields">
+                <label>原点 X（m）<input id="raster-x" type="number" step="any" value="0" required></label>
+                <label>原点 Y（m）<input id="raster-y" type="number" step="any" value="0" required></label>
+                <label>分辨率（m/px）<input id="raster-resolution" type="number" min="0.01" max="1" step="any" value="0.05" required></label>
+              </div>
+              <button class="button" id="raster-import" type="button">导入新地图</button>
+            </div>
+            <div class="raster-tool-panel">
+              <h3>合并两张地图</h3>
+              <div class="review-fields">
+                <label>另一张地图<select id="raster-other"></select></label>
+              </div>
+              <div class="review-fields">
+                <label>平移 X（m）<input id="raster-move-x" type="number" step="any" value="0" required></label>
+                <label>平移 Y（m）<input id="raster-move-y" type="number" step="any" value="0" required></label>
+                <label>旋转（°）<input id="raster-angle" type="number" step="any" value="0" required></label>
+              </div>
+              <p>将第二张地图绕其世界坐标零点旋转，再平移。重叠区保留障碍。</p>
+              <button class="button" id="raster-merge" type="button" disabled>生成合并地图</button>
+            </div>
+            <p id="raster-status" role="status"></p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="pipeline" aria-label="建图处理阶段">
+      <div><span class="stage-dot" id="record-stage"></span><strong>数据采集</strong><span id="record-stage-text">待开始</span></div>
+      <div><span class="stage-dot" id="grid-stage"></span><strong>激光 SLAM</strong><span id="grid-stage-text">待录入激光</span></div>
+      <div><span class="stage-dot"></span><strong>三维场景图</strong><span>生成服务待接入</span></div>
+    </section>
+  </main>
+</body>
+</html>

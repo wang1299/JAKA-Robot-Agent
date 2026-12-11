@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>多模态采集与对齐</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1b252a);--ink:light-dark(#233a43,#e1edf0);--muted:light-dark(#627982,#a4b9c2);--soft:light-dark(#f3f7f8,#263239);--line:light-dark(#dde7e9,#3d5058);--teal:light-dark(#187e73,#6dd4c0);--tint:light-dark(#e8f4f0,#263e3b);--warning:light-dark(#875c1e,#eeca86);--danger:light-dark(#aa392a,#ff9e91)}*{box-sizing:border-box}body{margin:0;background:var(--soft);color:var(--ink);font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}.window{max-width:1200px;margin:18px auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}header{padding:17px 22px;border-bottom:1px solid var(--line);display:flex;gap:16px;justify-content:space-between;align-items:center;flex-wrap:wrap}h1{font-size:20px;font-weight:500;margin:0}h2{font-size:15px;font-weight:500;margin:0 0 9px}p{margin:0}.small{font-size:12px;color:var(--muted)}.warning{color:var(--warning)}.error{color:var(--danger)}.actions{display:flex;gap:8px;flex-wrap:wrap}button,a.control,select{font:inherit;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);max-width:100%;text-decoration:none}button:disabled{opacity:.5}button[aria-pressed=true]{background:var(--teal);color:var(--bg);border-color:var(--teal)}a{color:var(--teal)}main{padding:18px 22px}.pickers{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.pickers label{display:flex;gap:7px;align-items:center;max-width:100%}.pickers select{max-width:300px}.status{padding:9px 12px;background:var(--tint);border-radius:5px;margin:8px 0 15px;overflow-wrap:anywhere}.sources{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}.source{padding:11px 12px;background:var(--soft);border-radius:6px}.source strong{font-weight:500;display:block}.group-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0 17px}.main-grid{display:grid;grid-template-columns:1.15fr 1fr;gap:24px}.image-area{position:relative;aspect-ratio:1.6;background:var(--soft);border-radius:6px;overflow:hidden;display:grid;place-items:center}.image-area img{width:100%;height:100%;object-fit:contain;display:block}.image-area .overlay{position:absolute;inset:0}.placeholder{padding:18px;color:var(--muted);text-align:center}.view-controls{display:flex;gap:7px;flex-wrap:wrap;margin:9px 0}.view-controls button{min-height:36px;font-size:12px}.alpha{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}input[type=range]{accent-color:var(--teal);min-width:80px;max-width:150px;flex:1}figure{margin:0;min-width:0}figcaption{margin:6px 0;font-size:12px;color:var(--muted)}.timeline{width:100%;height:244px;display:block}dl{margin:0}dl div{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)}dt{font-size:12px;color:var(--muted)}dd{font-size:12px;margin:0;text-align:right;overflow-wrap:anywhere}.bottom{display:grid;grid-template-columns:1fr 1.15fr;gap:24px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}pre{margin:0;font:12px/1.8 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.matrix{margin-top:8px}.record{padding:12px;background:var(--soft);border-radius:5px}summary{min-height:38px;padding:8px 0;color:var(--teal)}details{margin-top:10px}.details-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}[hidden]{display:none!important}
+.timeline{height:206px}.source p{overflow-wrap:anywhere}.imu-panel{margin:0 0 16px;padding:10px 12px;border:1px solid var(--line);border-radius:6px}.imu-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.imu-grid h2{margin-bottom:3px}.imu-grid table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;text-align:right}.imu-grid th,.imu-grid td{padding:3px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.imu-grid th{font-weight:500;color:var(--muted)}.imu-grid th:first-child,.imu-grid td:first-child{text-align:left}.imu-toggle{margin:5px 0 0;padding:0;border:0;background:transparent;color:var(--teal);min-height:24px;font-size:12px;cursor:pointer;text-align:left}
+.capture-preview img{width:100%;aspect-ratio:1.6;object-fit:contain;display:block;border-radius:6px;background:var(--soft)}
+.paired-layout{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:24px}.paired-layout:has(#pairedPanel[hidden]){display:block}.pair-timeline{display:block;width:100%;height:218px}.pair-select{margin:0 0 8px}.paired-layout .details-grid{gap:8px}
+@media(max-width:760px){.main-grid,.bottom,.details-grid,.imu-grid{grid-template-columns:1fr}.sources{grid-template-columns:1fr 1fr}main{padding:14px}header{padding:14px}.pickers label{width:100%;justify-content:space-between}.pickers select{max-width:74%}}
+@media(max-width:760px){.paired-layout{grid-template-columns:1fr}.paired-layout .details-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:430px){.sources{grid-template-columns:1fr}.window{margin:0;border:0;border-radius:0}.group-row select{width:100%}dd{text-align:left}.actions{width:100%}}
+@media(pointer:coarse){button,a.control,select,summary{min-height:44px}}
+@media print{body{background:var(--bg)}.window{margin:0;border:0}.actions{display:none}.main-grid,.bottom{break-inside:avoid}}
+</style>
+</head>
+<body><section class="window">
+<header><h1>多模态采集与对齐</h1><div class="actions"><a href="/" class="control">返回网页</a><button id="reload" type="button">刷新</button><button id="export" type="button" disabled>导出记录</button></div></header>
+<main>
+<div class="pickers"><label for="conversation">会话 <select id="conversation" aria-label="选择会话"></select></label><label for="batch">采集任务 <select id="batch" aria-label="选择采集任务" disabled></select></label><button class="pair-select" id="pairSwitch" type="button" hidden>查看同批次配对</button></div>
+<div id="status" class="status" role="status" aria-live="polite">正在读取会话和封存采集记录</div>
+<section class="sources" aria-label="模态记录状态">
+<div class="source"><strong>RGB 摄像头</strong><p id="rgbState">待选择采集记录</p><p class="small" id="rgbProfile">未查询在线设备</p></div>
+<div class="source"><strong>深度摄像头</strong><p id="depthState">待选择采集记录</p><p class="small" id="depthProfile">原始深度单位待核对</p></div>
+<div class="source"><strong id="imuTitle">IMU · 独立采集</strong><p id="imuState">正在读取</p><p class="small" id="imuDevice" hidden></p><p class="small" id="imuTime" hidden></p><button class="imu-toggle" id="imuToggle" type="button" aria-controls="imuPanel" aria-expanded="false" hidden>查看样本</button></div>
+<div class="source"><strong id="voiceTitle">语音输入 · 当前会话</strong><p id="voiceState" role="status" aria-live="polite">正在读取</p><p class="small" id="voiceTime"></p><p class="small" id="voiceDuration"></p><p class="small warning" id="voiceRefresh" hidden></p></div>
+</section>
+<section class="imu-panel" id="imuPanel" aria-label="IMU 采样记录" hidden><div class="imu-grid">
+<section><h2>加速度 <span class="small">m/s²</span></h2><table aria-label="加速度"><thead><tr><th scope="col">设备时间 / μs</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead><tbody id="imuAccel"></tbody></table></section>
+<section><h2>角速度 <span class="small">rad/s</span></h2><table aria-label="角速度"><thead><tr><th scope="col">设备时间 / μs</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead><tbody id="imuGyro"></tbody></table></section>
+</div></section>
+<section class="paired-layout" id="independentCapture" hidden><section><h2 id="independentTitle">相机采集画面</h2><div class="details-grid capture-preview">
+<figure><img id="independentRgb" alt="独立采集的彩色图像"><figcaption>RGB 彩色</figcaption></figure>
+<figure><img id="independentDepth" alt="独立采集的深度伪彩图像"><figcaption>深度预览</figcaption></figure>
+</div></section>
+<section id="pairedPanel" hidden><h2>同批次配对</h2><svg class="pair-timeline" id="pairedTimeline" role="img" aria-label="RGB、深度、IMU、语音与相机位姿的同批次时间轴"></svg><dl><div><dt>RGB / 深度曝光差</dt><dd id="pairedSkew"></dd></div><div><dt>加速度 / 角速度相对 RGB</dt><dd id="pairedImuDelta"></dd></div><div><dt>空间对齐</dt><dd>深度对齐到 RGB</dd></div><div><dt>相机位姿 · 平移</dt><dd id="pairedPose"></dd></div></dl><details><summary>相机位姿矩阵</summary><pre id="pairedMatrix"></pre></details></section>
+</section>
+<section id="details" hidden>
+<div class="group-row"><label for="frame">采集组</label><select id="frame" aria-label="选择采集帧"></select><span id="frameTime" class="small"></span><span id="captureMode" class="small warning"></span></div>
+<div class="main-grid">
+<section><h2>空间对齐 · 同帧图像</h2><figure><div class="image-area"><img id="rgb" hidden alt="所选采集组原始 RGB"><img id="depth" class="overlay" hidden alt="同组原始深度的伪彩预览"><div id="imageMissing" class="placeholder">正在读取同组图像</div></div><figcaption id="imageCaption">伪彩仅作预览，不修改原始毫米深度；零值无效。</figcaption></figure>
+<div class="view-controls" aria-label="图像显示方式"><button type="button" data-image-kind="rgb" aria-pressed="false">RGB</button><button type="button" data-image-kind="depth" aria-pressed="false">深度</button><button type="button" data-image-kind="overlay" aria-pressed="true">叠加</button></div>
+<label class="alpha" for="alpha">叠加比例 <input id="alpha" type="range" min="0" max="100" value="18"><span id="alphaValue">18%</span></label>
+<dl style="margin-top:10px"><div><dt>记录的对齐方式</dt><dd id="alignment"></dd></div><div><dt>相机配置记录校验</dt><dd id="profileCheck"></dd></div><div><dt>现场标定 / 坐标系声明</dt><dd id="calibration"></dd></div></dl>
+</section>
+<section><h2>时间对齐</h2><svg id="timeline" class="timeline" role="img" aria-label="RGB、深度曝光与真实底盘位姿采样时间轴"></svg><p id="timeLegend" class="small"></p><dl style="margin-top:8px"><div><dt>RGB / 深度曝光差</dt><dd id="skew"></dd></div><div><dt>位姿配对规范</dt><dd id="association"></dd></div><div><dt>时间记录校验</dt><dd id="timingCheck"></dd></div><div><dt>底盘位置 / yaw</dt><dd id="chassis"></dd></div><div><dt>IMU 配对</dt><dd id="imuPairing">暂无配对记录</dd></div><div><dt>语音配对</dt><dd>未配对</dd></div></dl></section>
+</div>
+<div class="bottom"><section><h2>关联相机位姿</h2><div class="view-controls"><button id="rgbPose" type="button" aria-pressed="true">保存的相机位姿</button><button id="depthPose" type="button" aria-pressed="false" disabled>深度曝光对应位姿</button></div><pre id="poseMatrix" class="matrix"></pre><p class="small" id="poseOrigin"></p><p class="small warning" id="poseCheck"></p></section><section><h2>采集信息</h2><dl><div><dt>任务 ID</dt><dd id="taskId"></dd></div><div><dt>帧 ID / 封存帧数</dt><dd id="frameCount"></dd></div><div><dt>相机序列号</dt><dd id="cameraSerial"></dd></div><div><dt>图像时钟来源</dt><dd id="clock"></dd></div><div><dt>位姿数据源</dt><dd id="poseSource"></dd></div><div><dt>坐标系 ID</dt><dd id="coordinateFrame"></dd></div></dl></section></div>
+<details><summary>时间戳与相机参数</summary><div class="details-grid"><section><h2>原始时间 / UTC+8</h2><dl id="timestamps"></dl><p class="small warning">接收时间不是曝光时间，录音处理事件不是原始音频采样时间。</p></section><section><h2>有效相机内参 K</h2><pre id="intrinsics"></pre><h2 style="margin-top:12px">记录的相机安装外参</h2><pre id="extrinsics"></pre><p class="small">T_camera_to_body · 平移单位 m；本页不重新标定。</p></section></div></details>
+<details><summary>记录详情</summary><pre id="record" class="record"></pre><a id="rawDepth" hidden download>下载原始 uint16 深度</a></details>
+</section>
+</main>
+</section>
+<script>
+(()=>{
+'use strict';
+const el=id=>document.getElementById(id),query=new URLSearchParams(location.search);
+let data=null,requestId=0,controller=null,urls=[],imageKind='overlay',alpha=18,poseKind='rgb',mediaStatus='unavailable';
+let voiceData=null,voiceConversation=null,voiceGeneration=0,voiceController=null,voiceTimer=null,voiceReadStatus='pending';
+let imuExpanded=true,showPaired=false;
+const finite=v=>typeof v==='number'&&Number.isFinite(v),fixed=v=>finite(v)?v.toFixed(3):'未记录';
+const time=t=>finite(t)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hour12:false}).format(new Date(t*1000))+' UTC+8':'未记录';
+const set=(id,text)=>{el(id).textContent=text??'未记录';};
+const matrix=p=>Array.isArray(p)?p.map(row=>row.map(v=>(v>=0?' ':'')+(finite(v)?v.toFixed(4):'未记录')).join('  ')).join('\n'):'未保存有效相机位姿';
+function status(text,error=false){set('status',text);el('status').classList.toggle('error',error);}
+async function json(url,signal){const response=await fetch(url,{cache:'no-store',signal:signal??AbortSignal.timeout(15000)});const body=await response.json();if(!response.ok)throw new Error(body.error??'读取失败');return body;}
+function activePair(){return (showPaired||!data?.selected?.frame)?data?.imu?.alignment:null;}
+function renderImu(imu,pending=false){
+ const hasRecord=Boolean(imu),pair=activePair();set('imuTitle',pair?'IMU · 本批次':'IMU · 独立采集');
+ set('imuState',imu?'加速度 '+imu.accel.count+' 条 · 角速度 '+imu.gyro.count+' 条':pending?'正在读取':'暂无记录');
+ for(const id of ['imuDevice','imuTime','imuToggle'])el(id).hidden=!hasRecord;
+ el('imuPanel').hidden=!hasRecord||!imuExpanded;
+ el('imuToggle').setAttribute('aria-expanded',String(hasRecord&&imuExpanded));
+ set('imuToggle',imuExpanded?'收起样本':'查看样本');
+ set('imuPairing',imu?'独立采集 · 未配对':'暂无配对记录');
+ if(!imu)return;
+ set('imuDevice',[imu.camera,imu.serial].filter(Boolean).join(' · '));
+ set('imuTime',time(imu.recorded_at));
+ for(const [id,stream,selected] of [['imuAccel',imu.accel,pair?.imu.accel],['imuGyro',imu.gyro,pair?.imu.gyro]]){
+  const samples=selected?[{device_timestamp_us:selected.device_us,xyz:selected.xyz}]:stream.latest_samples;
+  const rows=samples.map(sample=>{
+   const row=document.createElement('tr');
+   for(const value of [sample.device_timestamp_us,...sample.xyz.map(v=>v.toFixed(5))]){
+    const cell=document.createElement('td');cell.textContent=value;row.append(cell);
+   }
+   return row;
+  });
+  el(id).replaceChildren(...rows);
+ }
+}
+function independentImages(images){
+ el('independentCapture').hidden=!images;
+ for(const [id,kind] of [['independentRgb','rgb'],['independentDepth','depth']]){
+  const image=el(id),url=images?.[kind];
+  if(url?.startsWith('/api/acquisition/media?'))image.src=url;
+  else image.removeAttribute('src');
+ }
+}
+function renderVoice(voice){
+ if(activePair())return;
+ set('voiceTitle','语音输入 · 当前会话');
+ const labels={unrecorded:'暂无语音记录',permission_requested:'正在请求麦克风权限',permission_denied:'麦克风权限被拒绝',recording:'正在录音',uploading:'正在上传录音',processing:'录音已收到，正在识别',recognized:'语音已识别',completed:'语音处理完成（结果记录缺失）',failed:'本次语音输入失败',canceled:'本次语音输入已取消',unknown:'已有语音处理记录',unavailable:'暂无可用语音记录'};
+ set('voiceState',labels[voice.input_state]??'已有语音处理记录');
+ if(voice.latest_event?.kind==='audio_uploaded')set('voiceState','录音已收到，正在处理');
+ const latest=voice.latest_result??voice.latest_event;
+ set('voiceTime',latest?'处理记录时间：'+time(latest.timestamp):'尚无可读处理时间');
+ const result=voice.latest_result,parts=[];
+ if(finite(result?.duration_audio_ms))parts.push('录音 '+(result.duration_audio_ms/1000).toFixed(2)+' 秒');
+ if(finite(result?.characters))parts.push('识别 '+result.characters+' 字');
+  set('voiceDuration',parts.join(' · '));
+ if(data?.conversation_id===voice.conversation_id){data.voice=voice;set('record',JSON.stringify(data,null,2));}
+ if(voiceReadStatus==='failed'){set('voiceState','语音状态读取失败');set('voiceRefresh','正在自动重试');el('voiceRefresh').hidden=false;}
+}
+function stopVoice(){voiceGeneration++;clearTimeout(voiceTimer);voiceTimer=null;voiceController?.abort();voiceController=null;}
+function startVoice(cid){
+ stopVoice();voiceReadStatus='pending';if(voiceConversation!==cid){voiceData=null;voiceConversation=cid;set('voiceState','正在读取当前会话语音');set('voiceTime','');set('voiceDuration','');el('voiceRefresh').hidden=true;}
+ if(!cid||document.hidden)return;
+ const generation=voiceGeneration;
+ async function poll(){
+  const current=new AbortController();voiceController=current;
+  const timeout=setTimeout(()=>current.abort(),5000);
+  try{const result=await json('/api/acquisition/voice?'+new URLSearchParams({conversation_id:cid}),current.signal);
+   if(generation!==voiceGeneration||el('conversation').value!==cid)return;
+   if(result.conversation_id!==cid||result.voice?.conversation_id!==cid)throw new Error('语音会话不一致');
+   voiceReadStatus='loaded';voiceData=result.voice;renderVoice(voiceData);set('voiceRefresh','语音记录可能不完整');el('voiceRefresh').hidden=Boolean(activePair())||voiceData.persistence_healthy!==false;
+  }catch(error){if(generation!==voiceGeneration)return;voiceReadStatus='failed';if(!activePair()){set('voiceState','语音状态读取失败');set('voiceRefresh','正在自动重试');el('voiceRefresh').hidden=false;}}
+  finally{clearTimeout(timeout);if(generation===voiceGeneration&&!document.hidden){voiceController=null;voiceTimer=setTimeout(poll,2000);}}
+ }
+ poll();
+}
+function clearImages(){for(const url of urls)URL.revokeObjectURL(url);urls=[];for(const id of ['rgb','depth']){el(id).hidden=true;el(id).removeAttribute('src');}el('imageMissing').hidden=false;mediaStatus='unavailable';}
+function view(){el('depth').style.opacity=imageKind==='rgb'?0:imageKind==='depth'?1:alpha/100;set('alphaValue',alpha+'%');document.querySelectorAll('[data-image-kind]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.imageKind===imageKind)));}
+function pose(){const f=data?.selected?.frame;const p=poseKind==='depth'?f?.derived_depth_camera_pose:f?.camera_pose;set('poseMatrix',matrix(p));set('poseOrigin',poseKind==='depth'?'依据已保存的深度曝光底盘位姿与安装外参计算；不是额外采样':'T_camera_to_world · 平移单位 m · 保存的原始记录');el('rgbPose').setAttribute('aria-pressed',String(poseKind==='rgb'));el('depthPose').setAttribute('aria-pressed',String(poseKind==='depth'));}
+function svg(tag,attrs,text){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);if(text!=null)node.textContent=text;return node;}
+function drawPaired(){
+ const pair=activePair(),plot=el('pairedTimeline'),w=plot.getBoundingClientRect().width;
+ if(!pair||w<1)return;
+ const delta=t=>(t-pair.rgb)*1000;
+ const points=[0,delta(pair.depth),pair.imu.accel.offset_ms,pair.imu.gyro.offset_ms,delta(pair.pose_before),delta(pair.pose_after)];
+ const span=Math.max(40,Math.ceil(Math.max(...points.map(Math.abs))/10)*10+10),left=108,right=w-18;
+ const x=ms=>left+(Math.max(-span,Math.min(span,ms))+span)/(2*span)*(right-left);
+ const add=(tag,attrs,value)=>plot.append(svg(tag,attrs,value));
+ plot.replaceChildren();plot.setAttribute('viewBox',`0 0 ${w} 218`);
+ const text=(x,y,value,extra={})=>add('text',{x,y,fill:'var(--ink)','font-size':12,...extra},value);
+ for(const [label,y]of [['RGB',19],['深度',48],['IMU 加速度',77],['IMU 角速度',106],['相机位姿',135],['语音',164]]){
+  text(0,y+4,label);add('line',{x1:left,y1:y,x2:right,y2:y,stroke:'var(--line)'});
+ }
+ add('line',{x1:x(0),y1:7,x2:x(0),y2:178,stroke:'var(--line)','stroke-dasharray':'3 3'});
+ points.forEach((ms,i)=>add('circle',{cx:x(ms),cy:[19,48,77,106,135,135][i],r:4,fill:'var(--teal)'}));
+ add('circle',{cx:x(0),cy:135,r:4,fill:'var(--bg)',stroke:'var(--teal)','stroke-width':1.5});
+ add('line',{x1:x(delta(pair.audio.start)),y1:164,x2:x(delta(pair.audio.end)),y2:164,stroke:'var(--teal)','stroke-width':6,'stroke-opacity':.55});
+ for(const ms of [-span,0,span])text(x(ms),191,`${ms} ms`,{'text-anchor':'middle','font-size':11});
+ text((left+right)/2,212,'相对 RGB 曝光时间',{'text-anchor':'middle',fill:'var(--muted)'});
+}
+function renderPaired(pair){
+ el('pairedPanel').hidden=!pair;
+ if(!pair)return;
+ set('voiceTitle','语音采集 · 本批次');set('voiceState','音频覆盖该组图像');
+ set('voiceTime',time(pair.audio.start));set('voiceDuration',`${(pair.audio.end-pair.audio.start).toFixed(2)} 秒 · ${pair.audio.rate} Hz`);
+ el('voiceRefresh').hidden=true;
+ set('pairedSkew',Math.abs((pair.depth-pair.rgb)*1000).toFixed(3)+' ms');
+ set('pairedImuDelta',[pair.imu.accel.offset_ms,pair.imu.gyro.offset_ms].map(v=>(v>0?'+':'')+v.toFixed(3)+' ms').join(' / '));
+ set('pairedPose',pair.pose.slice(0,3).map(row=>row[3].toFixed(3)).join(', ')+' m');
+ set('pairedMatrix',matrix(pair.pose));
+ drawPaired();
+}
+function draw(){const f=data?.selected?.frame,plot=el('timeline'),w=plot.getBoundingClientRect().width;plot.replaceChildren();if(!f||w<1)return;plot.setAttribute('viewBox',`0 0 ${w} 206`);
+ const measurements=f.pose_measurements??[],dual=f.pose_association_version===2;
+ const times=[f.rgb_timestamp,f.depth_timestamp,f.pose_timestamp,f.pose_before_timestamp,f.pose_after_timestamp,...measurements.map(m=>m.timestamp)].filter(finite);
+ const style=getComputedStyle(document.documentElement),ink=style.getPropertyValue('--ink'),muted=style.getPropertyValue('--muted'),line=style.getPropertyValue('--line'),teal=style.getPropertyValue('--teal');
+ const left=w<400?80:102,right=w-18,start=times.length?Math.min(...times):0,end=times.length?Math.max(...times):1,span=Math.max(.001,end-start),x=t=>left+4+(t-start)/span*(right-left-8);
+ const label=(text,x,y,attrs={})=>svg('text',{x,y,fill:ink,'font-size':12,...attrs},text);
+ plot.append(svg('title',{},'所选封存采集帧的曝光和真实位姿时间；语音尚无统一配对样本'));
+ [['RGB',28],['深度',69],['底盘位姿',110],['语音',151]].forEach(([name,y])=>{plot.append(label(name,0,y+4));plot.append(svg('line',{x1:left,y1:y,x2:right,y2:y,stroke:line,'stroke-width':1}));});
+ for(const [stamp,y]of [[f.rgb_timestamp,28],[f.depth_timestamp,69],...measurements.map(m=>[m.timestamp,110]),...(!dual?[[f.pose_before_timestamp,110],[f.pose_after_timestamp,110]]:[])])if(finite(stamp))plot.append(svg('circle',{cx:x(stamp),cy:y,r:4,fill:teal}));
+ if(dual){for(const [stamp,isDepth]of [[f.rgb_pose?.timestamp,false],[f.depth_pose?.timestamp,true]])if(finite(stamp)){const xp=x(stamp);plot.append(isDepth?svg('path',{d:`M${xp-5},105 L${xp+5},115 M${xp-5},115 L${xp+5},105`,stroke:teal,'stroke-width':1.5}):svg('polygon',{points:`${xp},104 ${xp+6},110 ${xp},116 ${xp-6},110`,fill:'none',stroke:teal,'stroke-width':1.5}));}}
+ else if(finite(f.pose_timestamp)){const xp=x(f.pose_timestamp);plot.append(svg('polygon',{points:`${xp},104 ${xp+6},110 ${xp},116 ${xp-6},110`,fill:'none',stroke:teal,'stroke-width':1.5}));}
+ plot.append(label('未配对',left+5,155,{fill:muted}));plot.append(label(times.length?'0':'无时间记录',left,183));if(times.length)plot.append(label(((end-start)*1000).toFixed(1),right,183,{'text-anchor':'end'}));plot.append(label('距本组最早时间 / ms',(left+right)/2,203,{'text-anchor':'middle',fill:muted}));
+}
+function render(){const s=data.selected,f=showPaired?null:s?.frame,g=s?.geometry,pair=activePair();el('pairSwitch').hidden=!s?.frame||!data.imu?.alignment;set('pairSwitch',showPaired?'返回会话记录':'查看同批次配对');el('details').hidden=!f;el('export').disabled=false;renderImu(data.imu);if(voiceData?.conversation_id===data.conversation_id)renderVoice(voiceData);else renderVoice(data.voice);
+ const standalone=!f&&data.imu?.images;independentImages(standalone);set('independentTitle',pair?'RGB 与深度':'相机采集画面');renderPaired(pair);
+ if(!f){set('rgbState',standalone?'已保存样例':'暂无封存 RGB-D');set('depthState',standalone?'已保存样例':'暂无封存 RGB-D');set('rgbProfile',standalone?'独立相机采集':'—');set('depthProfile',standalone?'16 位 · 毫米':'—');status(pair?'采集时间 '+time(pair.rgb):standalone?'显示独立相机采集记录。':'当前会话暂无已保存的 RGB-D 采集任务。');return;}
+ const ready=f.files.status==='verified';set('rgbState',ready?'已保存':'文件不可用');set('depthState',ready?'已保存':'文件不可用');set('rgbProfile',ready?f.files.image_wh.join('×')+' · '+(g.actual_stream_profiles.color?.fps??'未记录')+' 帧/秒':'—');set('depthProfile',ready?'16 位 · 毫米 · '+(g.actual_stream_profiles.depth?.fps??'未记录')+' 帧/秒':'—');
+ el('frame').replaceChildren();let frames=[...s.frames];if(!frames.some(r=>r.frame_id===f.frame_id))frames.unshift({frame_id:f.frame_id,timestamp:f.timestamp});for(const r of frames)el('frame').append(new Option('帧 '+r.frame_id+' · '+time(r.timestamp),String(r.frame_id)));el('frame').value=String(f.frame_id);
+ set('frameTime',time(f.timestamp));set('captureMode',s.capture_mode==='validation_only'?'验证采集':'已归档');set('alignment',g.alignment);set('profileCheck',g.profile_record_check.status==='verified'?'配置字段校验通过（非空间精度核验）':'配置记录未通过校验');set('calibration',(g.calibration_declared_verified?'标定记录已确认':'标定未确认')+' / '+(g.coordinate_frame_declared_verified?'坐标系记录已确认':'坐标系未确认'));
+ set('skew',finite(f.rgb_depth_delta_ms)?fixed(f.rgb_depth_delta_ms)+' ms':'未记录');set('association',f.pose_association_version===2?'v4 · 分别匹配 RGB 与深度曝光':'历史规范 · 保留原始配对记录');set('timingCheck',f.timing_check.status==='verified'?'时间配对字段校验通过':'时间配对记录未通过校验');el('timingCheck').classList.toggle('warning',f.timing_check.status!=='verified');set('timeLegend',f.pose_association_version===2?'● 实测时间　◇ RGB 曝光插值　× 深度曝光插值':'● 实测时间　◇ 历史关联位姿时间（不升级旧记录）');
+ set('chassis',Array.isArray(f.chassis_xyz)?fixed(f.chassis_xyz[0])+' m, '+fixed(f.chassis_xyz[1])+' m, '+(f.chassis_xyz[2]*180/Math.PI).toFixed(2)+'°':'未记录');set('taskId',s.task_id);set('frameCount',f.frame_id+' / '+s.frame_count+' 组');set('cameraSerial',g.camera_serial);set('clock',f.capture_time_source);set('poseSource',f.pose_time_source);set('coordinateFrame',g.coordinate_frame_id??'未记录');set('poseCheck',g.pose_record_check.status==='verified'?'位姿与安装外参记录一致；不等于现场坐标系核验通过':'位姿或外参记录未通过校验');
+ el('depthPose').disabled=!f.derived_depth_camera_pose;if(poseKind==='depth'&&!f.derived_depth_camera_pose)poseKind='rgb';set('rgbPose',f.pose_association_version===2?'RGB 曝光对应位姿':'保存的相机位姿');pose();
+ el('timestamps').replaceChildren();for(const [key,name]of [['rgb_timestamp','RGB 曝光'],['depth_timestamp','深度曝光'],['pose_timestamp','关联位姿'],['pose_before_timestamp','前一次真实位姿'],['pose_after_timestamp','后一次真实位姿'],['rgb_received_timestamp','RGB 接收'],['depth_received_timestamp','深度接收']]){const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=name;dd.textContent=time(f[key]);row.append(dt,dd);el('timestamps').append(row);}
+ set('intrinsics',matrix(g.effective_intrinsics_k));set('extrinsics',matrix(g.t_camera_to_body));set('record',JSON.stringify(data,null,2));
+ el('rawDepth').hidden=!ready;if(ready)el('rawDepth').href=f.depth_raw_url;const checks=ready&&f.timing_check.status==='verified'&&g.pose_record_check.status==='verified'&&g.profile_record_check.status==='verified';status(data.mode==='mock'?'当前为模拟数据。':checks?'已读取 RGB-D 图像与位姿。':'部分 RGB-D 或位姿记录不可用。',!checks);draw();view();
+}
+async function images(f,signal,id){if(f.files.status!=='verified'){set('imageMissing',f.files.reason);return;}set('imageMissing','正在读取并核验同组 RGB 与深度');mediaStatus='pending';const local=[];
+ try{const results=await Promise.allSettled([f.rgb_url,f.depth_url].map(async url=>{if(!url.startsWith('/api/acquisition/media?'))throw new Error('资源地址非法');const response=await fetch(url,{cache:'no-store',signal});if(!response.ok)throw new Error('原始文件已变化或不可读取');const objectUrl=URL.createObjectURL(await response.blob());local.push(objectUrl);const img=new Image();img.src=objectUrl;await img.decode();return objectUrl;}));if(results.some(r=>r.status==='rejected'))throw new Error('同组图像读取失败');if(id!==requestId){local.forEach(u=>URL.revokeObjectURL(u));return;}urls=local;el('rgb').src=results[0].value;el('depth').src=results[1].value;el('rgb').hidden=false;el('depth').hidden=false;el('imageMissing').hidden=true;mediaStatus='loaded';document.querySelector('.image-area').style.aspectRatio=f.files.image_wh[0]/f.files.image_wh[1];set('imageCaption','原始 '+f.files.image_wh.join('×')+' · 深度伪彩预览 0.3–4 m，零值无效。');view();}
+ catch(error){local.forEach(u=>URL.revokeObjectURL(u));if(id!==requestId)return;mediaStatus='failed';set('imageMissing','同组源文件读取失败，请重新读取，不使用旧照片替代');status('无法读取所选图像。',true);}
+}
+async function load(taskId=null,frameId=null){const id=++requestId;controller?.abort();controller=new AbortController();const currentController=controller,{signal}=controller;data=null;renderImu(null,true);independentImages(null);clearImages();el('details').hidden=true;el('export').disabled=true;el('batch').disabled=true;el('frame').disabled=true;for(const name of ['rgbState','depthState'])set(name,'正在读取所选记录');for(const name of ['rgbProfile','depthProfile'])set(name,'未查询在线设备');status('正在读取所选会话的封存采集记录');const cid=el('conversation').value;startVoice(cid);if(!cid){renderImu(null);status('请选择会话');return;}const params=new URLSearchParams({conversation_id:cid});if(taskId)params.set('task_id',taskId);if(frameId!=null)params.set('frame_id',frameId);const timeout=setTimeout(()=>{if(id===requestId){currentController.abort();status('读取超时，请检查网络后重新读取。',true);}},15000);
+ try{const result=await json('/api/acquisition?'+params,signal);if(id!==requestId)return;data=result;el('batch').replaceChildren();for(const item of data.batches){const option=new Option((item.instruction??item.task_id.slice(0,12))+' · '+(item.sealed?item.frame_count+'组 RGB-D':'尚未封存/不可核验'),item.task_id);option.disabled=!item.sealed;el('batch').append(option);}el('batch').disabled=!data.batches.some(b=>b.sealed);if(data.selected)el('batch').value=data.selected.task_id;render();el('frame').disabled=!data.selected?.frame;if(data.selected?.frame&&!showPaired)await images(data.selected.frame,signal,id);}
+ catch(error){if(id!==requestId||error.name==='AbortError')return;data=null;renderImu(null);el('details').hidden=true;el('export').disabled=true;status(error.message,true);}finally{clearTimeout(timeout);}
+}
+async function init(){try{const value=await json('/api/conversations');for(const conversation of value.conversations??[])el('conversation').append(new Option(conversation.title??conversation.id,conversation.id));const cid=query.get('conversation_id');if(cid&&!Array.from(el('conversation').options).some(o=>o.value===cid)){status('指定会话不存在或已删除，请重新选择',true);return;}if(cid)el('conversation').value=cid;await load(query.get('task_id'),query.get('frame_id'));}catch(error){status(error.message,true);}}
+el('conversation').addEventListener('change',()=>{showPaired=false;load();});el('batch').addEventListener('change',()=>{showPaired=false;load(el('batch').value);});el('pairSwitch').addEventListener('click',()=>{showPaired=!showPaired;load(el('batch').value||null,el('frame').value||null);});el('frame').addEventListener('change',()=>load(el('batch').value,el('frame').value));el('reload').addEventListener('click',()=>load(el('batch').value||null,el('frame').value||null));document.querySelectorAll('[data-image-kind]').forEach(button=>button.addEventListener('click',()=>{imageKind=button.dataset.imageKind;view();}));el('alpha').addEventListener('input',()=>{alpha=Number(el('alpha').value);imageKind='overlay';view();});el('rgbPose').addEventListener('click',()=>{poseKind='rgb';pose();});el('depthPose').addEventListener('click',()=>{poseKind='depth';pose();});el('export').addEventListener('click',()=>{if(!data)return;const payload={...data,client_media_status:mediaStatus,client_voice_status:voiceReadStatus};const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='acquisition-'+(data.selected?.task_id??data.conversation_id)+'-'+(data.selected?.frame?.frame_id??'empty')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});el('imuToggle').addEventListener('click',()=>{imuExpanded=!imuExpanded;renderImu(data?.imu);});new ResizeObserver(draw).observe(el('timeline'));new ResizeObserver(drawPaired).observe(el('pairedTimeline'));init();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopVoice();else startVoice(el('conversation').value);});window.addEventListener('pagehide',stopVoice);window.addEventListener('pageshow',event=>{if(event.persisted)startVoice(el('conversation').value);});
+})();
+</script>
+</body></html>

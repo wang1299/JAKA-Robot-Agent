@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>空间拟物体多模态详情</title>
+<style>
+:root{--bg:light-dark(#fff,#171d22);--ink:light-dark(#20343e,#e1ebef);--muted:light-dark(#627982,#a6b8bf);--line:light-dark(#dce6e8,#38474f);--soft:light-dark(#f4f7f8,#222c33);--teal:light-dark(#167b71,#61cbb9);--tint:light-dark(#e8f4f1,#263e3b);--warning:light-dark(#936017,#efc074);--danger:light-dark(#be3f25,#ff9273);}
+*{box-sizing:border-box}body{margin:0;background:var(--soft);color:var(--ink);font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}.window{max-width:1100px;margin:20px auto;background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden}header{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:20px;margin:0;font-weight:500}h2{font-size:15px;margin:0 0 10px;font-weight:500}button,a.control{background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--ink);padding:7px 12px;font:inherit;min-height:38px;text-decoration:none}button:disabled{opacity:.55}a{color:var(--teal)}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.identity{padding:12px 22px;background:var(--tint);display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px}.name{font-size:19px}.muted{color:var(--muted);font-size:12px}.warning{color:var(--warning);font-size:12px}.error{color:var(--danger)}main{padding:18px 22px}.notice{padding:10px 0;overflow-wrap:anywhere}.choice{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}select{min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit;max-width:100%}.images{display:grid;grid-template-columns:1fr 1fr;gap:16px}figure{margin:0;min-width:0}figcaption{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;margin-bottom:6px}.image-area{position:relative;aspect-ratio:1.6;background:var(--soft);border-radius:7px;overflow:hidden;display:grid;place-items:center}.image-area img{width:100%;height:100%;object-fit:contain;display:block}.image-area svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.image-area rect{fill:none;stroke:var(--danger);stroke-width:3}.image-area text{fill:var(--danger);font-weight:500;paint-order:stroke;stroke:var(--bg);stroke-width:2}.placeholder{padding:20px;text-align:center;color:var(--muted)}.linked{padding:10px 0;display:flex;gap:5px 18px;flex-wrap:wrap;font-size:12px;border-bottom:1px solid var(--line)}.grid{display:grid;grid-template-columns:1fr 1.1fr;gap:24px;margin:18px 0}.geometry{background:var(--soft);border-radius:7px;min-height:170px;display:grid;place-items:center}.box{display:block;width:100%}.box line{stroke:var(--teal);stroke-width:1.7}.box circle{fill:var(--teal)}dl{margin:0}dl div{padding:7px 0;border-bottom:1px solid var(--line);display:flex;gap:8px;justify-content:space-between}dt{color:var(--muted);font-size:12px}dd{margin:0;text-align:right;font-size:12px;overflow-wrap:anywhere}.pose-row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.pose{background:var(--soft);border-radius:7px;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:8px 0 15px}.matrix{margin:0;font:13px/1.8 Consolas,monospace;font-variant-numeric:tabular-nums;white-space:pre}.record{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 Consolas,"Microsoft YaHei",monospace;background:var(--soft);padding:14px;border-radius:6px}summary{color:var(--teal);padding:7px 0;min-height:36px}.issues{margin:8px 0;padding-left:20px;font-size:12px}footer{border-top:1px solid var(--line);padding:12px 22px;font-size:12px;color:var(--muted)}[hidden]{display:none!important}
+@media(max-width:600px){.window{margin:0;border:0;border-radius:0}header,main{padding:15px 12px}.identity{padding:10px 12px}.images,.grid,.pose{grid-template-columns:1fr}dl div{flex-wrap:wrap;gap:3px 8px}dd{text-align:left}.matrix{font-size:12px}select{width:100%}}
+@media(pointer:coarse){button,a.control,select,summary{min-height:44px}}
+</style>
+</head>
+<body>
+<section class="window">
+<header><div><h1>空间拟物体多模态详情</h1><div class="muted">已保存记录 · 只读查看，不触发拍照、移动或地图更新</div></div><div class="toolbar"><a href="/" class="control">返回网页</a><a id="imageEdges" class="control" hidden>共同观测</a><button id="reload" type="button">重新读取</button><button id="export" type="button" disabled>导出关联记录</button></div></header>
+<div class="identity"><span id="name" class="name">正在读取</span><span id="objectId"></span><span id="category" class="muted"></span><span id="mapVersion" class="muted"></span></div>
+<main>
+  <div id="status" class="notice" role="status" aria-live="polite">正在读取对象的多模态记录</div>
+  <section id="details" hidden>
+    <div class="choice"><label for="observation">关联观测</label><select id="observation" aria-label="选择真实关联观测"></select><span id="sourceMode" class="warning"></span><span id="counts" class="muted"></span></div>
+    <div class="images">
+      <figure><figcaption><span>RGB · 目标检测框</span><span id="imageSize" class="muted"></span></figcaption><div class="image-area"><img id="rgb" hidden alt="所选对象的真实历史 RGB 观测"><svg id="rgbBox" role="presentation"></svg><div id="rgbMissing" class="placeholder">暂无可核验的 RGB 关联</div></div></figure>
+      <figure><figcaption><span>深度 · 同一目标区域</span><span id="depthUnit" class="muted"></span></figcaption><div class="image-area"><img id="depth" hidden alt="所选观测的深度伪彩预览"><svg id="depthBox" role="presentation"></svg><div id="depthMissing" class="placeholder">暂无可核验的深度关联</div></div></figure>
+    </div>
+    <div class="linked"><span id="observedAt"></span><span id="delta"></span><span id="hashStatus"></span><span class="muted">深度伪彩仅作预览：0.3–4 m，零值无效；不修改原始毫米深度。</span><a id="rawDepth" hidden download>原始深度</a></div>
+    <div class="grid">
+      <section><h2>三维几何 · 同一对象 ID</h2><div class="geometry"><svg class="box" role="img" aria-label="已保存的三维包围盒"></svg><span id="geometryMissing" class="placeholder" hidden>没有记录可绘制的三维包围盒</span></div><dl><div><dt>世界坐标中心 / m</dt><dd id="center"></dd></div><div><dt>轴对齐外包尺寸 / m</dt><dd id="dimensions"></dd></div><div><dt>几何来源</dt><dd>当前地图原始记录，不生成替代几何</dd></div></dl></section>
+      <section><h2>文本语义 · 当前地图保存值</h2><dl id="semantics"></dl><div class="muted" style="margin-top:8px">属性来源于已有地图记录，不代表已独立人工复核或完成模型训练验证。</div></section>
+    </div>
+    <div class="pose-row"><h2>相机位姿 · 随所选观测联动</h2><span id="capturePhase" class="muted"></span></div>
+    <div class="pose"><div><div class="muted">T_camera_to_world · 平移单位 m</div><pre id="poseMatrix" class="matrix"></pre></div><dl><div><dt>相机位置 / m</dt><dd id="cameraCenter"></dd></div><div><dt>底盘 x、y、yaw</dt><dd id="chassis"></dd></div><div><dt>观测坐标系 ID</dt><dd id="coordinateFrame"></dd></div></dl></div>
+    <details id="unavailable" hidden><summary>查看缺失或校验未通过的观测</summary><ul id="issues" class="issues"></ul></details>
+    <details><summary>查看对象 ID 与原始记录的关联</summary><pre id="record" class="record"></pre></details>
+  </section>
+</main>
+<footer id="footer">同一对象编号只在所选地图快照中有效；历史照片不是实时画面。缺失字段、验证批次和 mock 记录不能视为验收通过。</footer>
+</section>
+<script>
+(()=>{
+'use strict';
+let data=null,selected=null,requestNumber=0,imageRequest=0;
+const query=new URLSearchParams(location.search),aid=query.get('ann_id');
+const element=id=>document.getElementById(id);
+const set=(id,value)=>{element(id).textContent=value??'未记录';};
+const fixed=v=>typeof v==='number'&&Number.isFinite(v)?v.toFixed(3):'未记录';
+const vector=a=>Array.isArray(a)?a.map(fixed).join(', '):'未记录';
+const time=value=>typeof value==='number'&&Number.isFinite(value)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,fractionalSecondDigits:3}).format(new Date(value*1000))+' UTC+8':'未记录';
+function message(text,error=false){set('status',text);element('status').classList.toggle('error',error);}
+function matrix(value){return Array.isArray(value)?value.map(row=>row.map(v=>(v>=0?' ':'')+fixed(v)).join('  ')).join('\n'):'未记录可核验的相机位姿';}
+function svgNode(tag,attrs){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,String(value));return node;}
+function drawBoxes(){
+ const o=selected;
+ for(const id of ['rgbBox','depthBox']){
+  const svg=element(id);svg.replaceChildren();if(!o)continue;
+  const [width,height]=o.image_wh,[x1,y1,x2,y2]=o.bbox_xyxy;
+  svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
+  svg.append(svgNode('rect',{x:x1,y:y1,width:x2-x1,height:y2-y1}));
+  const label=svgNode('text',{x:x1,y:Math.max(24,y1-12)});
+  label.style.fontSize=Math.max(24,12*width/Math.max(1,svg.clientWidth))+'px';label.textContent='#'+data.object_id;svg.append(label);
+ }
+}
+function drawGeometry(){
+ const svg=document.querySelector('.box'),g=data?.geometry;svg.replaceChildren();
+ let corners=g?.corners_world;
+ if(!corners&&Array.isArray(g?.center_world)&&Array.isArray(g?.aabb_size_world)){
+  const c=g.center_world,h=g.aabb_size_world.map(v=>v/2);
+  corners=[[1,1,1],[-1,1,1],[-1,1,-1],[1,1,-1],[1,-1,1],[-1,-1,1],[-1,-1,-1],[1,-1,-1]].map(s=>s.map((v,i)=>c[i]+v*h[i]));
+ }
+ const missing=!Array.isArray(corners)||corners.length!==8;svg.hidden=missing;element('geometryMissing').hidden=!missing;if(missing)return;
+ const center=g.center_world??[0,1,2].map(i=>corners.reduce((sum,c)=>sum+c[i],0)/8);
+ const width=svg.clientWidth;if(!width)return;const height=170;
+ const points=corners.map(c=>{const [x,y,z]=c.map((v,i)=>v-center[i]);return [x-.8*y,.45*x+.45*y-1.2*z];});
+ const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
+ const scale=Math.min((width-40)/Math.max(1e-8,xmax-xmin),(height-25)/Math.max(1e-8,ymax-ymin));
+ const p=points.map(([x,y])=>[(x-(xmin+xmax)/2)*scale+width/2,(y-(ymin+ymax)/2)*scale+height/2]);svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
+ const title=svgNode('title',{});title.textContent='对象 #'+data.object_id+' 已保存的几何包围盒，等距投影';svg.append(title);
+ for(const [a,b]of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]])svg.append(svgNode('line',{x1:p[a][0],y1:p[a][1],x2:p[b][0],y2:p[b][1]}));
+ for(const [cx,cy]of p)svg.append(svgNode('circle',{cx,cy,r:2}));
+}
+function showImage(id,url,missingId,token){
+ const img=element(id);img.hidden=true;img.removeAttribute('src');element(missingId).hidden=false;
+ if(!url)return;
+ img.onload=()=>{if(token!==imageRequest)return;img.hidden=false;element(missingId).hidden=true;drawBoxes();};
+ img.onerror=()=>{if(token!==imageRequest)return;img.hidden=true;element(missingId).hidden=false;set(missingId,'源文件读取失败或地图已变化，请重新读取详情');message('部分源图像读取失败，不能作为配对证据；请重新读取详情',true);};
+ img.src=url;
+}
+function renderObservation(){
+ const available=data.observations.filter(o=>o.status==='available');selected=available.find(o=>o.observation_id===element('observation').value)??available[0]??null;
+ const o=selected,token=++imageRequest;
+ for(const area of document.querySelectorAll('.image-area'))area.style.aspectRatio=o?o.image_wh[0]/o.image_wh[1]:1.6;
+ set('sourceMode',o?(o.capture_mode==='historical_import'?'历史导入 · 原图与源地图观测已核对':o.capture_mode==='validation_only'?'验证批次 · 不视为验收通过':'已封存任务采集'):'未关联到可核验观测');
+ set('imageSize',o?o.image_wh.join('×'):'尺寸未关联');set('depthUnit',o?'原始 uint16 · 毫米':'深度未关联');
+ showImage('rgb',o?.rgb_url,'rgbMissing',token);showImage('depth',o?.depth_url,'depthMissing',token);drawBoxes();
+ set('observedAt',o?'观测时间：'+time(o.timestamp):'观测时间未关联');set('delta',o?(typeof o.rgb_depth_delta_ms==='number'?'RGB / 深度曝光差：'+o.rgb_depth_delta_ms.toFixed(2)+' ms':'旧包未记录独立曝光时间，未判定同步'):'');
+ set('hashStatus',o?'RGB、深度文件及 RGB 像素校验通过':'没有用其他任务照片替代');
+ set('poseMatrix',matrix(o?.camera_pose));set('cameraCenter',o?vector(o.camera_pose.slice(0,3).map(row=>row[3])):'未关联');
+ const chassis=o?.chassis_xyz;set('chassis',Array.isArray(chassis)&&chassis.length===3?fixed(chassis[0])+' m, '+fixed(chassis[1])+' m, '+(chassis[2]*180/Math.PI).toFixed(2)+'°':'未记录');
+ set('coordinateFrame',o?.coordinate_frame_id??'未记录 / 未关联');
+ set('capturePhase',o?.capture_phase==='arrival_stationary'?'到点停稳观测':o?.capture_phase==='task_running'?'任务执行期间观测':'');
+ element('rawDepth').hidden=!o;if(o)element('rawDepth').href=o.depth_raw_url;
+ const record={object_id:data.object_id,id_scope:data.id_scope,map:data.map,category:data.category,name:data.name,geometry:data.geometry,semantic:data.semantic,semantic_provenance:data.semantic_provenance,selected_observation:o,mode:data.mode,read_only:true};
+ set('record',JSON.stringify(record,null,2));
+}
+function render(){
+ element('imageEdges').href='/scene-graph?'+new URLSearchParams({object_ids:data.object_id,snapshot:data.map.snapshot});element('imageEdges').hidden=false;
+ set('name',data.name);set('objectId','当前地图对象 #'+data.object_id);set('category',data.category_label_zh||data.category||'类别未记录');
+ set('mapVersion','地图：'+data.map.name+' · 版本：'+(data.map.map_revision??data.map.snapshot));
+ const available=data.observations.filter(o=>o.status==='available');set('counts','可核验 '+available.length+' / 展示 '+data.observation_count+' 条观测');
+ element('observation').replaceChildren();for(const o of available)element('observation').append(new Option('帧 '+o.frame_id+' · '+time(o.timestamp),o.observation_id));
+ element('observation').disabled=!available.length;
+ if(!available.length)element('observation').append(new Option('暂无可核验的 RGB-D 观测',''));
+ set('center',vector(data.geometry.center_world));set('dimensions',Array.isArray(data.geometry.aabb_size_world)?data.geometry.aabb_size_world.map(fixed).join(' × '):'未记录');
+ const names={color:'颜色',material:'材质',size:'尺寸描述',state:'状态',position:'位置描述',direction:'朝向描述',style:'风格',func_desc:'用途',parts:'组成部分'};
+ element('semantics').replaceChildren();for(const [key,label]of Object.entries(names)){const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;const value=data.semantic[key];dd.textContent=Array.isArray(value)?value.join('、'):value??'未记录';row.append(dt,dd);element('semantics').append(row);}
+ const issues=[...data.warnings,...data.observations.filter(o=>o.status!=='available').map(o=>(o.source_id??'未记录来源')+'：'+o.reason)];
+ element('issues').replaceChildren();for(const text of issues){const li=document.createElement('li');li.textContent=text;element('issues').append(li);}element('unavailable').hidden=!issues.length;
+ element('details').hidden=false;element('export').disabled=false;
+ message(data.mode==='mock'?'mock 服务记录，不能作为硬件验收证据':available.length?'关联数据已读取。照片为已保存的历史观测，不是实时画面。':'这个物体尚无可核验 RGB-D 关联；仍展示已有的几何与语义。');
+ set('footer',data.evidence_note+' 对象 ID 仅在当前地图快照中有效；本页不能单独证明模型联合学习或训练效果。');
+ renderObservation();drawGeometry();
+}
+async function load(){
+ const number=++requestNumber;++imageRequest;data=null;selected=null;element('details').hidden=true;element('imageEdges').hidden=true;element('export').disabled=true;message('正在读取对象的已保存多模态记录');
+ if(!/^\d{1,12}$/.test(aid??'')){message('缺少有效对象编号，请从地图点击“多模态详情”进入',true);return;}
+ const params=new URLSearchParams({ann_id:aid});if(query.get('snapshot'))params.set('snapshot',query.get('snapshot'));
+ try{const response=await fetch('/api/object-evidence?'+params,{cache:'no-store'});const value=await response.json();if(number!==requestNumber)return;if(!response.ok)throw new Error(value.error??'读取失败');data=value;render();}
+ catch(error){if(number!==requestNumber)return;message(error.message,true);set('name','详情暂不可用');set('objectId','对象 #'+aid);set('mapVersion','');set('category','');}
+}
+element('observation').addEventListener('change',renderObservation);element('reload').addEventListener('click',load);
+element('export').addEventListener('click',()=>{if(!data)return;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='object-'+data.object_id+'-'+String(data.map.snapshot).slice(0,12)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+new ResizeObserver(()=>{drawGeometry();drawBoxes();}).observe(document.querySelector('.window'));
+load();
+})();
+</script>
+</body>
+</html>

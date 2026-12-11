@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>RGB-D 建图采集</title>
+  <style>
+    :root { font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; color: #18302b; background: #f2f5f0; font-synthesis: none; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, a { font: inherit; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #47ac77; outline-offset: 3px; }
+    header { background: #fff; border-bottom: 1px solid #dbe4dd; }
+    .header, main { max-width: 1500px; margin: auto; padding: 0 32px; }
+    .header { min-height: 90px; display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+    h1 { margin: 0; font-size: 26px; font-weight: 750; letter-spacing: -.035em; }
+    h2, h3, p { margin: 0; }
+    h2 { font-size: 17px; }
+    h3 { font-size: 14px; }
+    .operator { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
+    .camera { display: flex; align-items: center; gap: 9px; font-size: 13px; color: #435851; }
+    #camera-state { font-size: 12px; padding: 4px 8px; border-radius: 5px; background: #f1f3ee; color: #40534a; }
+    #camera-state.connected { background: #e1f4e6; color: #195d39; }
+    .control { min-height: 36px; padding: 6px 11px; border: 1px solid #c9d8cf; border-radius: 5px; color: #25463a; background: white; cursor: pointer; font-size: 13px; }
+    .control:disabled { opacity: .47; cursor: default; }
+    .control:hover:enabled { background: #edf5ee; }
+    .control.primary { background: #176147; color: white; border-color: #176147; }
+    .control.primary:hover:enabled { background: #0d5038; }
+    .control.danger { color: #963a32; border-color: #e2c9c5; }
+    .control.danger:hover:enabled { background: #fbefed; }
+    #clear { margin: 0 4px 12px; }
+    dialog { width: min(390px, 90vw); padding: 21px; border: 1px solid #dbe4dd; border-radius: 9px; color: inherit; }
+    dialog::backdrop { background: rgb(16 34 27 / 40%); }
+    dialog p { margin: 12px 0 20px; font-size: 14px; line-height: 1.6; }
+    dialog form { display: flex; justify-content: flex-end; gap: 8px; }
+    .viewfinder { padding: 16px 19px; margin-bottom: 12px; }
+    .viewfinder .tile-head { display: grid; grid-template-columns: 1fr 1fr; font-size: 13px; }
+    #camera-note { color: #536a5d; margin: 6px 0 0; font-size: 13px; }
+    .image.live-image { aspect-ratio: 16 / 5; color: #dae7df; }
+    main { padding-top: 26px; padding-bottom: 28px; }
+    #feedback { min-height: 22px; margin-bottom: 17px; font-size: 13px; color: #3f594d; }
+    #feedback.error { color: #922e2a; }
+    .layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 20px; }
+    .card { background: #fff; border: 1px solid #dbe4dd; border-radius: 9px; }
+    aside { align-self: start; padding: 16px 12px; }
+    .sidebar-title { padding: 0 4px 12px; display: flex; align-items: center; justify-content: space-between; }
+    #count { font-size: 12px; color: #486052; }
+    #history { display: grid; align-content: start; gap: 4px; max-height: calc(100vh - 310px); min-height: 90px; overflow: auto; }
+    .history-row { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; padding: 11px 9px; border: 1px solid transparent; border-radius: 5px; background: #fff; color: #2f493e; text-align: left; cursor: pointer; }
+    .history-row:hover { background: #f0f5f0; }
+    .history-row[aria-current="true"] { background: #e6f3e8; border-color: #b6d6bd; color: #153e2b; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .history-row time { font-size: 11px; color: #4e645b; }
+    .empty { padding: 11px 5px; font-size: 13px; color: #547062; }
+    .record-link { margin: 14px 4px 0; display: inline-block; }
+    a { color: #176147; font-size: 12px; text-underline-offset: 3px; }
+    article { padding: 19px; }
+    .record-head, .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .record-head { margin-bottom: 16px; }
+    #frame-time { font-size: 12px; color: #536a5d; }
+    .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .tile-head { margin: 0 0 9px; }
+    .image { aspect-ratio: 8 / 5; position: relative; display: grid; place-items: center; overflow: hidden; border-radius: 6px; background: #142721; color: #dae7df; font-size: 13px; }
+    .image img { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; }
+    .tile-caption { min-height: 23px; margin-top: 7px; font-size: 12px; color: #536a5d; }
+    .depth-caption { display: flex; align-items: center; gap: 7px; }
+    .scale { height: 7px; width: min(38%, 96px); border-radius: 3px; background: linear-gradient(to right,#b51308,#ff9819,#80df49,#2cadae,#44439a); }
+    .measurements { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; border-top: 1px solid #e4ebe4; padding: 16px 0 9px; margin: 8px 0 0; }
+    dt { font-size: 12px; color: #566b61; margin-bottom: 7px; }
+    dd { font-size: clamp(14px,1.4vw,20px); margin: 0; font-weight: 700; }
+    details { font-size: 13px; color: #435851; margin-top: 12px; }
+    summary { cursor: pointer; width: fit-content; }
+    pre { background: #f2f5f0; padding: 12px; max-width: 100%; overflow: auto; font-size: 12px; line-height: 1.55; }
+    [hidden] { display: none !important; }
+    @media (max-width: 840px) {
+      .header, main { padding-left: 16px; padding-right: 16px; }
+      .layout { grid-template-columns: 150px minmax(0,1fr); gap: 12px; }
+      .history-row { grid-template-columns: 1fr; gap: 3px; }
+      article { padding: 12px; }
+    }
+    @media (max-width: 600px) {
+      .header { align-items: flex-start; flex-direction: column; padding-top: 15px; padding-bottom: 15px; gap: 10px; }
+      h1 { font-size: 22px; }
+      .layout { display: flex; flex-direction: column-reverse; }
+      aside { width: 100%; }
+      #history { max-height: 200px; }
+      .tiles { gap: 9px; }
+      .measurements { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header">
+      <h1>RGB-D 建图采集</h1>
+      <div class="operator">
+        <a href="/mapping">建图工作台</a>
+        <div class="camera">头部相机 <span class="mono" id="serial">AY8V74300DG</span> <span id="camera-state">检查中</span></div>
+
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="card viewfinder" aria-label="实时取景">
+      <div class="record-head"><h2>实时取景</h2><button class="control primary" type="button" id="photo" disabled>拍照并保存</button></div>
+      <div class="tile-head"><span>彩色图</span><span>对齐深度</span></div>
+      <div class="image live-image" id="view"><span>等待相机画面</span></div>
+      <p id="camera-note" role="status"></p>
+    </section>
+    <p id="feedback" role="status" aria-live="polite">正在读取采集记录</p>
+    <div class="layout">
+      <aside class="card" aria-label="采集历史">
+        <div class="sidebar-title"><h2>采集记录</h2><span id="count">0 组</span></div>
+        <button class="control danger" type="button" id="clear" disabled>清空采集记录</button>
+        <div id="history"></div>
+        <a class="record-link" href="/metadata.jsonl" download hidden id="metadata">下载 metadata.jsonl</a>
+      </aside>
+      <article class="card" aria-labelledby="frame-title">
+        <div class="record-head"><h2 id="frame-title">已保存的照片</h2><time id="frame-time"></time></div>
+        <div class="tiles" id="tiles">
+          <section>
+            <div class="tile-head"><h3>彩色图</h3><a download id="rgb-link" hidden>JPEG 原图</a></div>
+            <div class="image"><span id="rgb-empty">等待采集</span><img id="rgb" alt="本组采集的原始彩色图" hidden></div>
+            <p class="tile-caption" id="profile"></p>
+          </section>
+          <section>
+            <div class="tile-head"><h3>深度图</h3><a download id="depth-link" hidden>16 位 PNG</a></div>
+            <div class="image"><span id="depth-empty">等待采集</span><img id="preview" alt="对齐到彩色图的深度预览" hidden></div>
+            <p class="tile-caption depth-caption" id="depth-scale" hidden><span>0.3 m</span><span class="scale" aria-hidden="true"></span><span>4 m</span></p>
+          </section>
+        </div>
+        <dl class="measurements" id="measurements" hidden>
+          <div><dt>底盘 X</dt><dd class="mono" id="pose-x"></dd></div>
+          <div><dt>底盘 Y</dt><dd class="mono" id="pose-y"></dd></div>
+          <div><dt>底盘朝向</dt><dd class="mono" id="pose-yaw"></dd></div>
+          <div><dt>两路曝光间隔</dt><dd class="mono" id="exposure-skew"></dd></div>
+        </dl>
+        <details id="calibration" hidden><summary>彩色图内参</summary><pre id="intrinsics"></pre></details>
+      </article>
+    </div>
+  </main>
+  <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-message">
+    <h2 id="clear-title">清空采集记录？</h2>
+    <p id="clear-message"></p>
+    <form method="dialog">
+      <button class="control" value="cancel" autofocus>取消</button>
+      <button class="control danger" id="confirm-clear" type="button">确认清空</button>
+    </form>
+  </dialog>
+  <script>
+    const el = id => document.getElementById(id);
+    const clock = new Intl.DateTimeFormat('zh-CN', {hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
+    const date = new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium', timeStyle:'medium', hour12:false});
+    const idText = id => String(id).padStart(8,'0');
+    let state, selected, displayedKey = '', savedKey = '', busy = false;
+    let previewURL, previewTimer, previewEpoch = 0, confirmedRevision;
+    const viewId = [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2,'0')).join('');
+    let previewInFlight = false;
+
+    function feedback(message, error = false) {
+      el('feedback').textContent = message;
+      el('feedback').classList.toggle('error', error);
+    }
+
+    async function request(url, options) {
+      const response = await fetch(url, options);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      return payload;
+    }
+
+    function renderHistory() {
+      const list = el('history');
+      if (!state.frames.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = '暂无保存记录';
+        list.replaceChildren(empty);
+        return;
+      }
+      list.replaceChildren(...state.frames.map(frame => {
+        const button = document.createElement('button');
+        button.className = 'history-row';
+        button.type = 'button';
+        button.setAttribute('aria-current', String(frame.frame_id === selected));
+        button.onclick = () => showSaved(frame.frame_id).catch(error => feedback(error.message, true));
+        const number = document.createElement('span');
+        number.className = 'mono';
+        number.textContent = '#' + idText(frame.frame_id);
+        const time = document.createElement('time');
+        time.textContent = clock.format(frame.timestamp * 1000);
+        button.append(number, time);
+        return button;
+      }));
+    }
+
+    function showPair(frame, source) {
+      el('frame-title').textContent = `采集帧 #${idText(frame.frame_id)}`;
+      el('frame-time').textContent = date.format((frame.captured_at ?? frame.timestamp) * 1000);
+      el('rgb').src = source + '/rgb';
+      el('preview').src = source + '/preview';
+      for (const kind of ['rgb','depth']) {
+        const link = el(kind + '-link');
+        link.href = source + '/' + kind;
+        link.download = frame[kind + '_path'].split('/').at(-1);
+        link.hidden = false;
+      }
+      const [x, y, yaw] = frame.chassis_xyz;
+      const profile = frame.actual_stream_profiles?.color;
+      el('profile').textContent = profile ? `${profile.width} × ${profile.height} · ${profile.fps} FPS` : '';
+      el('pose-x').textContent = `${x.toFixed(3)} m`;
+      el('pose-y').textContent = `${y.toFixed(3)} m`;
+      el('pose-yaw').textContent = `${(yaw * 180 / Math.PI).toFixed(2)}°`;
+      el('exposure-skew').textContent = frame.rgb_timestamp ? `${(Math.abs(frame.rgb_timestamp - frame.depth_timestamp) * 1000).toFixed(1)} ms` : '—';
+      el('calibration').hidden = !frame.effective_intrinsics_k;
+      el('intrinsics').textContent = frame.effective_intrinsics_k?.map(row => row.map(v => v.toFixed(3)).join('    ')).join('\n') ?? '';
+      ['rgb','preview','depth-scale','measurements'].forEach(key => el(key).hidden = false);
+      ['rgb-empty','depth-empty'].forEach(key => el(key).hidden = true);
+    }
+
+    async function showSaved(id) {
+      selected = id;
+      const source = '/frame/' + idText(id);
+      const frame = await request(source + '/details');
+      if (selected !== id) return;
+      showPair(frame, source);
+      renderHistory();
+    }
+
+    async function refresh(id) {
+      state = await request('/api/state');
+      el('serial').textContent = state.camera_serial;
+      el('count').textContent = `${state.count} 组`;
+      el('metadata').hidden = !state.count;
+      el('clear').textContent = state.clear_pending ? '继续清理采集记录' : '清空采集记录';
+      syncPhoto();
+      renderHistory();
+      if (state.frames.length) {
+        const candidate = id ?? selected;
+        await showSaved(state.frames.some(row => row.frame_id === candidate) ? candidate : state.frames[0].frame_id);
+      } else {
+        selected = null;
+        el('frame-title').textContent = '已保存的照片';
+        for (const key of ['frame-time','profile','intrinsics','pose-x','pose-y','pose-yaw','exposure-skew']) el(key).textContent = '';
+        for (const key of ['rgb','preview']) el(key).removeAttribute('src');
+        for (const key of ['rgb-link','depth-link']) el(key).removeAttribute('href');
+        for (const key of ['rgb','preview','rgb-link','depth-link','depth-scale','measurements','calibration']) el(key).hidden = true;
+        for (const key of ['rgb-empty','depth-empty']) el(key).hidden = false;
+      }
+    }
+
+    function syncPhoto() {
+      el('photo').disabled = !displayedKey || displayedKey === savedKey || Boolean(busy) || state?.clear_pending || document.hidden;
+      el('photo').textContent = busy === 'save' ? '正在保存…' : '拍照并保存';
+      el('clear').disabled = Boolean(busy) || !(state?.clear_count || state?.clear_pending);
+    }
+
+    async function preview(epoch) {
+      if (document.hidden || epoch !== previewEpoch || previewInFlight) return;
+      previewInFlight = true;
+      let url;
+      let retryDelay = 900;
+      try {
+        const response = await fetch('/api/preview', {headers:{
+          'X-Collector-Token':state.token, 'X-Preview-View':viewId, 'X-Displayed-Frame':displayedKey
+        }});
+        if (!response.ok) throw new Error((await response.json()).error);
+        url = URL.createObjectURL(await response.blob());
+        const img = new Image();
+        img.alt = '当前彩色图及配对深度图';
+        img.src = url;
+        await img.decode();
+        if (epoch !== previewEpoch) return;
+        el('view').replaceChildren(img);
+        if (previewURL) URL.revokeObjectURL(previewURL);
+        previewURL = url;
+        url = null;
+        displayedKey = response.headers.get('X-Frame-Key') || '';
+        if (displayedKey) retryDelay = 180;
+        const note = decodeURIComponent(response.headers.get('X-Frame-Note') || '');
+        const stamp = Number(response.headers.get('X-Frame-Time'));
+        el('camera-note').textContent = note || '曝光时间 ' + clock.format(stamp * 1000);
+        el('camera-state').textContent = '已连接';
+        el('camera-state').classList.add('connected');
+      } catch (error) {
+        if (epoch !== previewEpoch) return;
+        el('camera-state').textContent = displayedKey ? '显示上次画面' : '等待画面';
+        el('camera-state').classList.remove('connected');
+        el('camera-note').textContent = error.message;
+      } finally {
+        previewInFlight = false;
+        if (url) URL.revokeObjectURL(url);
+        if (!busy && !document.hidden) {
+          syncPhoto();
+          previewTimer = setTimeout(() => preview(previewEpoch), epoch === previewEpoch ? retryDelay : 0);
+        }
+      }
+    }
+
+    function restartPreview() {
+      clearTimeout(previewTimer);
+      syncPhoto();
+      const epoch = ++previewEpoch;
+      if (!document.hidden && !busy && state) preview(epoch);
+    }
+
+    el('photo').onclick = async () => {
+      if (el('photo').disabled) return;
+      const key = displayedKey;
+      busy = 'save';
+      restartPreview();
+      let row;
+      try {
+        row = await request('/api/photo/' + key, {method:'POST',headers:{'X-Collector-Token':state.token}});
+        savedKey = key;
+        feedback('已保存采集帧 #' + idText(row.frame_id));
+        await refresh(row.frame_id);
+      } catch (error) {
+        feedback((row ? '照片已保存，读取记录失败：' : '') + error.message, true);
+      } finally {
+        busy = false;
+        restartPreview();
+      }
+    };
+
+    el('clear').onclick = () => {
+      if (el('clear').disabled) return;
+      confirmedRevision = state.clear_revision;
+      el('clear-message').textContent = state.clear_pending
+        ? `上次清理中断。继续删除这 ${state.clear_count} 组记录的剩余文件？`
+        : `将永久删除本采集页的全部 ${state.clear_count} 组彩色图、深度图、预览图及对应的位姿和索引。清空后无法撤销。`;
+      el('clear-dialog').showModal();
+    };
+    el('confirm-clear').onclick = async () => {
+      if (busy) return;
+      busy = 'clear';
+      el('clear-dialog').close();
+      restartPreview();
+      feedback('正在清理采集记录…');
+      try {
+        const result = await request('/api/records/clear', {method:'POST', headers:{
+          'X-Collector-Token':state.token, 'X-Confirmed-Revision':confirmedRevision
+        }});
+        displayedKey = savedKey = '';
+        feedback(`已清空 ${result.deleted} 组采集记录`);
+      } catch (error) {
+        feedback(error.message, true);
+      } finally {
+        try { await refresh(); }
+        catch (error) { feedback('无法读取最新记录：' + error.message, true); }
+        busy = false;
+        restartPreview();
+      }
+    };
+
+    document.addEventListener('visibilitychange', restartPreview);
+    refresh().then(() => {
+      feedback('');
+      restartPreview();
+    }).catch(error => feedback('读取失败：' + error.message, true));
+  </script>
+</body>
+</html>

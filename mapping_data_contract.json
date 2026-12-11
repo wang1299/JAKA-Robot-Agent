@@ -1,0 +1,167 @@
+{
+  "contract_name": "JAKA task RGB-D incremental-map capture",
+  "contract_version": 4,
+  "status": "runtime_contract_pending_site_calibration_verification",
+  "description": "任务成功结束后提交的增量建图数据规范；采集器和服务器执行此规范，但开启现场采集仍须确认相机标定与旧地图坐标系。",
+  "source_evidence": {
+    "initial_collector": "E:/Wechat/chat/xwechat_files/wxid_borx6hkulnyk22_3de0/msg/file/2026-10/jaka_step.py",
+    "server_repository": "/home/lpq/3D_Code-local",
+    "server_config": "BoxFusion/config/online.server-qwen9b.yaml",
+    "verified_sample": "received_batches/july-20260926-042007",
+    "sample_first_frame": {
+      "rgb_dimensions_wh": [1280, 800],
+      "depth_dimensions_wh": [1280, 800],
+      "depth_png_bit_depth": 16,
+      "depth_png_color_type": 0
+    }
+  },
+  "camera": {
+    "manufacturer": "Orbbec",
+    "observed_model": "Gemini 2 L",
+    "selection": "serial_number",
+    "project_head_camera_serial": "AY8V74300DG",
+    "project_hand_camera_serial_do_not_substitute": "AY8V74300VF",
+    "initial_collector_default_device_index": 0,
+    "identity_note": "初始脚本只按设备编号选择，未保存固定序列号；必须确认所选头部相机就是初始标定相机，编号0不保证永远对应头部。",
+    "target_stream_fps": 10,
+    "stream_fps_note": "相机原生流固定1280×800@10，保存默认每2秒一组。帧率不等于保存频率；旧脚本的30fps配置作为独立历史标定保留，不回退到720或拉伸图片。",
+    "rgb_depth_pairing": "同一FrameSet，并校验彩色与深度时间差",
+    "alignment": "原生流关闭管线隐式SW对齐，显式AlignFilter(COLOR_STREAM)将深度投影到彩色像素，记录对齐后两流内参；尺寸或内参一致仍不能代替物体轮廓及建图精度的现场验证",
+    "shared_camera_owner": "复用网页的同一相机管线，不另开Pipeline抢占USB设备"
+  },
+  "images": {
+    "stored_dimensions_wh": [1280, 800],
+    "rgb": {
+      "path_template": "rgb/{frame_id:08d}.jpg",
+      "format": "JPEG",
+      "channels": 3,
+      "decoded_opencv_shape_hwc": [800, 1280, 3],
+      "decoded_opencv_dtype": "uint8",
+      "opencv_memory_channel_order": "BGR",
+      "jpeg_quality": 80
+    },
+    "depth": {
+      "path_template": "depth/{frame_id:08d}.png",
+      "format": "PNG",
+      "channels": 1,
+      "bit_depth": 16,
+      "decoded_shape_hw": [800, 1280],
+      "decoded_dtype": "uint16",
+      "unit": "millimeter",
+      "meters_per_stored_unit": 0.001,
+      "invalid_value": 0,
+      "png_compression": 1,
+      "normalization": "按SDK报告的实际深度scale将原始深度归一化为毫米，四舍五入后保存uint16；无效或超出可表示范围的像素设为0，不允许溢出回绕。",
+      "initial_collector_caveat": "上传的初始脚本直接保存SDK原始uint16，没有调用get_depth_scale；原始值是否已经是毫米必须核实，不能仅凭uint16判断。",
+      "server_png_depth_scale": 1000.0
+    },
+    "geometry_rules": [
+      "沿用经验证的初始图像处理与标定；实际profile、对齐目标、缩放步骤必须记录。",
+      "若源图需要缩放、裁剪或重新投影，对应的有效内参也必须一致更新并验证。",
+      "不能直接提交网页的1280x720彩色图，或模型推理用的1280x1280补黑边图片。",
+      "禁止使用深度伪彩色预览、8位深度图或有损JPEG代替原始深度PNG。",
+      "不得把当前RGB与历史缓存深度拼接为一帧；缺失任一项时跳过并记录原因。"
+    ]
+  },
+  "calibration": {
+    "profile_id": "head-dg-native-1280x800-10-d2c-v1",
+    "status": "sdk_d2c_parameters_measured_geometric_validation_pending",
+    "effective_intrinsics_k": [
+      [607.1414184570312, 0.0, 638.2969970703125],
+      [0.0, 606.8314208984375, 392.0091552734375],
+      [0.0, 0.0, 1.0]
+    ],
+    "legacy_calibration": {
+      "profile_id": "initial-jaka-step-1280x800",
+      "stream_fps": 30,
+      "effective_intrinsics_k": [
+        [629.6171522295418, 0.0, 629.5370542167402],
+        [0.0, 631.457463952362, 413.2626513280509],
+        [0.0, 0.0, 1.0]
+      ],
+      "note": "保留原始批次及旧地图参数；新图像的K不得冒充旧K。"
+    },
+    "t_camera_to_body": [
+      [-0.0032137179781592806, -0.1204011518717375, 0.9927201189885877, 0.0],
+      [-0.9999935752824792, 0.00196328844753335, -0.00299914858522554, 0.0],
+      [-0.0015878949969485023, -0.9927233794599735, -0.12040668778372776, 1.464131],
+      [0.0, 0.0, 0.0, 1.0]
+    ],
+    "camera_height_m": 1.464131,
+    "camera_body_xy_offset_m": [0.0, 0.0],
+    "usage_requirement": "仅在同一相机、同一安装位置、同一有效图像处理及坐标轴约定已验证时沿用；更换相机或安装角度后需重新标定。",
+    "server_intrinsics_note": "旧服务器YAML保留不动。专用worker为每批新数据生成不可变的独立YAML，cam字段取自已校验的实际对齐内参，深度尺度仍为1000。"
+  },
+  "pose": {
+    "chassis_xyz_meaning": ["x_m", "y_m", "yaw_rad"],
+    "chassis_third_value_is_not_z": true,
+    "pose_4x4_meaning": "T_camera_to_world，v4对应彩色曝光时刻（pose_timestamp=rgb_timestamp）",
+    "matrix_convention": "p_world = T_camera_to_world @ p_camera，使用齐次列向量",
+    "construction": "T_camera_to_world = T_body_to_world(x,y,yaw) @ T_camera_to_body",
+    "matrix_shape": [4, 4],
+    "matrix_numeric_type_for_replay": "float32",
+    "translation_unit": "meter",
+    "yaw_unit": "radian",
+    "bottom_row": [0.0, 0.0, 0.0, 1.0],
+    "coordinate_frame_requirement": "coordinate_frame_id必须与待更新旧地图的实际SLAM坐标系一致，并核实原点、坐标轴方向与单位；不能只改字符串冒充一致。",
+    "forbidden": ["直接把底盘位姿当作相机矩阵", "发送T_world_to_camera逆矩阵", "将角度度数误当弧度", "定位重置后继续使用旧坐标系标识"]
+  },
+  "sampling_and_time": {
+    "default_interval_seconds": 2.0,
+    "allowed_interval_seconds": [1.0, 2.0],
+    "timestamp_format": "Unix epoch seconds，JSON有限数值，与文件保存时间分开记录",
+    "timestamp_represents": "这一组RGB-D硬件拍摄时刻的平均值，与主机收到图像的时间分开记录；不能等人工确认或任务结束后再生成",
+    "frame_order": "任务内frame_id从0开始且严格递增，timestamp严格递增；禁止重复或NaN/Infinity。",
+    "pose_association": "v4分别为彩色和深度曝光选择相邻的前后robot_status.ts测量值，位置与最短角度插值；保存两路位姿、原始测量链及两曝光之间的运动量。pose_4x4锚定彩色曝光，timestamp仍为两曝光平均值。禁止外推及用查询时间冒充测量时间。",
+    "proposed_max_timestamp_skew_seconds": 0.1,
+    "skew_limit_note": "RGB-D时间差仍不超过100ms。v4每路相邻测量间隔上限102ms加1微秒数值容差，覆盖实测10Hz周期的小抖动；200ms缺测仍拒绝。旧v3仍用原100ms区间加1微秒规则，不改写或升级旧批次。新鲜度、设备时钟及位姿测量来源检查不变。",
+    "v4_association_limits": {
+      "pose_association_version": 2,
+      "pose_reference_stream": "rgb",
+      "maximum_adjacent_pose_gap_seconds": 0.102001,
+      "maximum_bracket_translation_m": 0.08,
+      "maximum_bracket_yaw_degrees": 10,
+      "maximum_linear_speed_m_s": 0.8,
+      "maximum_angular_speed_degrees_s": 100,
+      "maximum_between_exposures_translation_m": 0.02,
+      "maximum_between_exposures_yaw_degrees": 1,
+      "motion_note": "两曝光间沿中间测量点累加位移与转角，不能仅比较端点以掩盖往返运动。D2C不是运动补偿；这是保守筛帧策略，实际几何精度仍待现场复核，不因此宣称标定通过。",
+      "failure_diagnostics": "记录原因代码、两曝光时间、各自前后测量时间与间隔、RGB-D时间差；运动超限同时记录毫米位移、角度及速度。"
+    },
+    "camera_clock_source": "优先采用有效非零SDK全局时间；当前Gemini 2 L旧SDK在开流前调用timer_sync_with_host，使用同步后的get_timestamp_us硬件时间。禁止get_system_timestamp_us接收时间冒充拍摄时间。",
+    "device_clock_policy": "记录同步请求起止、设备硬件时间、接收时间及同步年龄。同步调用超过100ms、RGB-D超100ms、拍摄到接收延迟超过200ms或明显未来时间均拒绝。25秒请求重同步，30秒过期；重同步前缓存帧拒绝使用。主机时钟跳变超过10ms先重同步。",
+    "validation_status": "时间配对实现已静止实测；仍需验证运动期间底盘测量时间语义、安装外参与共享SLAM坐标系，不能据此设置现场标定通过。"
+  },
+  "batch_layout": {
+    "raspberry_pi_relative_directory": "conversation_data/media/{conversation_id}/{turn_id}/map_updates/{task_id}",
+    "contents": ["rgb/", "depth/", "metadata.jsonl", "base_map.json", "capture_manifest.json", "CAPTURE_COMPLETE.json"],
+    "file_paths": "metadata中的rgb_path和depth_path均相对于本批次根目录，使用/，不写树莓派绝对路径。",
+    "metadata_encoding": "UTF-8 JSON Lines，每行一帧完整JSON对象",
+    "existing_server_required_frame_fields": ["frame_id", "timestamp", "rgb_path", "depth_path", "pose_4x4"],
+    "new_producer_required_frame_fields": ["chassis_xyz", "coordinate_frame_id", "rgb_timestamp", "depth_timestamp", "pose_timestamp", "capture_time_source", "rgb_received_timestamp", "depth_received_timestamp", "rgb_device_timestamp_us", "depth_device_timestamp_us", "pose_before_timestamp", "pose_after_timestamp", "pose_before_xyz", "pose_after_xyz", "pose_bracket_seconds", "pose_time_source", "pose_association_version", "pose_reference_stream", "rgb_pose", "depth_pose", "pose_measurements", "exposure_motion"],
+    "capture_manifest_required_fields": ["contract_version", "conversation_id", "turn_id", "task_id", "task_status", "frame_count", "coordinate_frame_id", "base_map_revision", "camera_serial", "actual_stream_profiles", "calibration_profile_id", "effective_intrinsics_k", "aligned_depth_intrinsics_k", "alignment", "t_camera_to_body", "depth_unit", "capture_interval_seconds", "file_sha256"],
+    "compatibility_note": "核心metadata继续被map_update_protocol.py读取；新运行时使用v4，两端根据原始测量链独立复算两曝光位姿与运动量；RGB位姿供现有建图接口使用。旧v1/v2/v3按其原规则读取，不能把历史接收时间包装成硬件曝光证据。旧服务器必须同步校验代码后才能接收v4；批次不得混用v3/v4。"
+  },
+  "submission": {
+    "auto_process_task_status": "succeeded",
+    "failed_or_canceled": "保留已采集数据，不自动提交建图",
+    "source_completion_marker": "CAPTURE_COMPLETE.json",
+    "completion_marker_format": {
+      "schema_version": 1,
+      "metadata_sha256": "metadata.jsonl内容的SHA-256十六进制字符串",
+      "frame_ids": null,
+      "coordinate_frame_id": "经验证且与旧地图相同的实际坐标系标识"
+    },
+    "completion_marker_semantics": "frame_ids为null表示提交全部帧；标记应由map_pipeline.complete_capture等兼容实现生成。",
+    "completion_order": "仅成功任务：停止写入并关闭所有文件；校验配对、标定、坐标系和SHA-256；完成上传并校验后，最后原子发布CAPTURE_COMPLETE.json。",
+    "queue_marker": "READY由服务器map_pipeline.submit_batch/ingest_completed在创建不可变批次快照后生成，不在仍写入或传输中的目录提前创建。",
+    "server_processing": "只处理此次任务的新帧，再与当前全局地图增量合并；串行发布新版本，不以空或失败结果覆盖树莓派地图。"
+  },
+  "server_replay_wire_format": {
+    "purpose": "上传批次通过校验后，服务器内部batch_replay.py向BoxFusion发送的格式",
+    "multipart_order": ["JPEG bytes", "uint16 depth PNG bytes", "T_camera_to_world 64 bytes", "timestamp 8 bytes"],
+    "pose_encoding": "little-endian 16 float32，按4x4逐行展开，struct.pack('<16f', ...)",
+    "timestamp_encoding": "little-endian float64，struct.pack('<d', timestamp)",
+    "end_of_stream_marker": "BOXFUSION_EOS_V1"
+  }
+}
