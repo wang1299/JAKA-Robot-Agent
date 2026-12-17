@@ -4,13 +4,26 @@
 
 用户上传一张物品照片，系统从地图中选出值得查看的位置。用户确认路线后，机器人沿途抓拍，到点再核验。回看任务时，可以从地图上的物体追到原图、检测框和拍摄位置。
 
-[下载离线演示](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)　·　[功能与实现](docs/FEATURES.md)　·　[实机操作](docs/OPERATIONS.md)　·　[部署指南](docs/STARTUP.md)　·　[三维重建](docs/INFINISPLAT_V3.md)
+[实机视频](#实机任务演示)　·　[下载离线演示](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)　·　[功能与实现](docs/FEATURES.md)　·　[实机操作](docs/OPERATIONS.md)　·　[部署指南](docs/STARTUP.md)　·　[三维重建](docs/INFINISPLAT_V3.md)
+
+## 实机任务演示
+
+左侧是机器人现场实拍，右侧是同一次任务的 JAKA Vision 录屏。可以同时看到机器人如何移动、相机拍到了什么，以及任务卡何时更新。
+
+[![实机任务片段，机器人根据参考图寻找白色瓶子，到电梯口接人并带路](docs/media/tasks.gif)](https://github.com/wang1299/JAKA-Robot-Agent/releases/tag/showcase-2026.12.17)
+
+| 实机录像 · 1080p | 时长 | 关键画面 |
+| --- | --- | --- |
+| [下载 MP4 · 参考图寻物](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Object-Search.mp4) | 01:26 | 上传白色瓶子照片，逐点查找。**01:20** 看机器人转向木质储物柜，对照现场画面和网页返回的位置。 |
+| [下载 MP4 · 迎宾带路](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Guest-Guide.mp4) | 01:30 | 机器人到电梯口接人。**00:49** 看任务卡中的来客画面，**00:55** 看机器人开始带路，最后到达送客点。 |
+
+两段录像均为实机演示剪辑，已静音并遮挡来客面部和参考照片。迎宾录像记录了早期的语音确认流程。当前版本由操作者在网页上[核对现场照片并确认](https://github.com/wang1299/JAKA-Robot-Agent/blob/main/docs/OPERATIONS.md)，机器人再开始引导。
+
+## 离线体验 · 从照片定位到三维物体
 
 [![接待区实拍，左侧是航空箱的观测框，右侧是同一物体在局部点云中的位置](docs/media/replay.png)](demo/)
 
-## 先看一个能复现的例子
-
-解压演示包，双击 **`index.html`**。如果已克隆仓库，直接打开 [demo/index.html](demo/index.html)。演示完全在本机运行，无需 Python、GPU 或机器人。
+解压[离线演示包](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)，双击 **`index.html`**。如果已克隆仓库，直接打开 [demo/index.html](demo/index.html)。演示完全在本机运行，无需 Python、GPU 或机器人。
 
 1. 选中 **黑色航空箱**，切换下方三张照片。相机视角改变，点云里标记的仍是同一个物体。
 2. 在 14 号原图上分别点两把 **皮质扶手椅**。两者标签相同，实例编号、三维位置和可回看的照片都不同。
