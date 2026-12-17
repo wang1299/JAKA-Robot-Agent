@@ -51,7 +51,9 @@ function makeMapAnnotations({redraw, target}) {
     const subtype = $("annotation-type").value;
     const supported = kind() === "wall" || kind() === "route" || (kind() === "point" && subtype === "normal")
       || (kind() === "zone" && subtype === "slow");
+    $("annotation-save").textContent = row ? "更新" : {point:"添加点位",wall:"添加线",zone:"添加区域",route:"添加路径"}[kind()];
     $("annotation-save").disabled = disabled || draft.length < minVertices[kind()];
+    $("mark-duplicate").disabled = disabled || !row;
     $("annotation-delete").disabled = disabled || !row || !!row.native;
     $("annotation-target").hidden = kind() !== "point";
     $("annotation-target").disabled = disabled || !draft.length || !batch?.localized;
@@ -71,7 +73,8 @@ function makeMapAnnotations({redraw, target}) {
   function showBatch(next) {
     const changed = batch?.id !== next?.id;
     batch = next;
-    if (!changed || !next) { update(); return; }
+    if (!next) { loadId++;data=null;fields();update();return; }
+    if (!changed) { update(); return; }
     data = null;
     fields();
     const requestId = ++loadId;
@@ -188,6 +191,13 @@ function makeMapAnnotations({redraw, target}) {
     finally { busy = false; update(); redraw(); }
   }
 
+  $("mark-duplicate").onclick = () => {
+    if (!item() || locked || busy) return;
+    const original = item();
+    fields({...original, id:"", name:original.name.slice(0,34)+" 副本"});
+    feedback("已复制为草稿，请调整名称和坐标后保存。");
+    redraw();
+  };
   $("annotation-kind").addEventListener("change", () => { fields(); renderPublication(); redraw(); });
   $("annotation-list").addEventListener("change", event => {
     fields(data.items.find(row => row.id === event.target.value));

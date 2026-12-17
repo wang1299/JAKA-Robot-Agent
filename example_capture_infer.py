@@ -38,8 +38,8 @@ from robot_runtime import CameraFrameUnavailable, check_cancelled
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 当前观察/录像统一使用头部相机。DG 是头部相机；VF 备注为手部相机。
-HEAD_CAMERA_SN = os.getenv("JAKA_HEAD_CAM_SN", "AY8V74300DG").strip()
-HAND_CAMERA_SN = os.getenv("JAKA_HAND_CAM_SN", "AY8V74300VF").strip()
+HEAD_CAMERA_SN = os.getenv("JAKA_HEAD_CAM_SN", "SET_HEAD_CAMERA_SERIAL").strip()
+HAND_CAMERA_SN = os.getenv("JAKA_HAND_CAM_SN", "SET_HAND_CAMERA_SERIAL").strip()
 
 # 和 qwen_planner.py 顶部同一个 key; 没设就只测拍照, 推理自动跳过
 dashscope.api_key = os.getenv("DASHSCOPE_API_KEY", "")

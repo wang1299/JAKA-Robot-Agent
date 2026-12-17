@@ -61,7 +61,10 @@ class MappingRun:
         self.scan = []
         self.pending_scans = deque(maxlen=8)
         self.last_grid_stamp = -math.inf
-        self.slam = LaserSlam(settings.get("resolution", .05))
+        self.slam = LaserSlam(settings.get("resolution", .05), loop_radius=settings.get("loop_radius", 1.35),
+                              precise=settings.get("precise", False))
+        self.marks = []
+        self.inherited = []
         self.map_saved = False
         self.trajectory_saved = False
         self.trail = deque(maxlen=900)
@@ -77,6 +80,7 @@ class MappingRun:
         self.video_checked_at = 0.
         self.recordings = []
         self.video_error = ""
+        self.boxfusion_submit_error = ""
         self.log_size = 0
 
     def reset_stream(self):
@@ -88,6 +92,30 @@ class MappingRun:
         self.last_scan = self.last_odom = 0
         self.position = None
         self.scan = []
+
+    def live_marks(self):
+        # Keep drawings in a nearby keyframe's coordinates through pose-graph corrections.
+        from laser_slam import compose
+        result = []
+        for entry, frame, offsets in self.marks:
+            poses = [compose(frame.pose, vertex) for vertex in offsets]
+            record = dict(entry, vertices=[pose[:2].tolist() for pose in poses])
+            if entry["kind"] == "point":
+                record["yaw"] = float(poses[0][2])
+            result.append(record)
+        return result
+
+    def export_marks(self, folder):
+        if not self.marks:
+            return
+        from map_archive import atomic_write
+        path = folder / "annotations.json"
+        rows = json.loads(path.read_bytes()) if path.exists() else []
+        for row in self.live_marks():
+            if any(old["kind"] == row["kind"] and old["name"] == row["name"] for old in rows):
+                row["name"] = row["name"][:31] + "-" + row["id"][:8]
+            rows.append(row)
+        atomic_write(path, json.dumps(rows, ensure_ascii=False).encode())
 
     def replay(self, history):
         for path, seed in history:
@@ -220,13 +248,19 @@ class MappingRun:
 
 
 class MappingWorkspace:
-    def __init__(self, root, bridge_url, collector, camera_available, *, remote_rgbd=None):
+    def __init__(self, root, bridge_url, collector, camera_available, *, remote_rgbd=None, boxfusion=None):
         self.root = Path(root)
         self.archives = MapArchive(self.root)
         self.bridge_url = bridge_url
         self.collector = collector
         self.camera_available = camera_available
         self.rgbd = remote_rgbd
+        self.boxfusion = boxfusion
+        self.last_boxfusion = None
+        if boxfusion is not None:
+            markers = list(self.root.glob("*/boxfusion/job.json"))
+            if markers:
+                self.last_boxfusion = max(markers, key=lambda marker: marker.stat().st_mtime).parents[1]
         self.lock = threading.RLock()
         self.run = None
 
@@ -234,6 +268,12 @@ class MappingWorkspace:
         with self.lock:
             run = self.run
             capabilities = {"remote_rgbd": self.rgbd is not None, "timed_capture": True}
+            if self.boxfusion:
+                batch = run.root if run else self.last_boxfusion
+                capabilities["boxfusion"] = self.boxfusion.state(batch) if batch else {"status": "idle"}
+                if run and run.boxfusion_submit_error:
+                    capabilities["boxfusion"] = {"status": "failed", "batch_id": run.root.name,
+                                                 "message": run.boxfusion_submit_error}
             if run is None:
                 return {"status": "idle", "camera_available": self.camera_available(), **capabilities}
             if run.loading_history:
@@ -246,7 +286,33 @@ class MappingWorkspace:
             if position is not None:
                 trail.append(position[:2])
             return {**run.summary(), "grid": run.grid.geometry(), "path": str(run.root),
-                    "position": position, "scan": run.scan, "trail": trail, **capabilities}
+                    "position": position, "scan": run.scan, "trail": trail, "marks": run.live_marks(), **capabilities}
+
+    def mark(self, settings):
+        from map_annotations import normalized_annotation
+        from laser_slam import relative
+        with self.lock:
+            run = self.run
+            if (not run or run.status != "recording" or run.loading_history or run.stop.is_set()
+                    or run.root.name != settings.get("batch") or run.slam.resume_seed is not None
+                    or not run.slam.keyframes or run.slam.closures != settings.get("closures")):
+                raise ValueError("采集状态或回环结果有变化，请核对后重新标注")
+            if settings.get("undo"):
+                if not run.marks or run.marks[-1][0]["id"] != settings["undo"]:
+                    raise ValueError("标注已变化，请刷新后重试")
+                run.marks.pop()
+            else:
+                entry = normalized_annotation(settings.get("item"), run.grid.geometry())
+                if len(run.marks) >= 150 or len(run.marks) + len(run.inherited) >= 500:
+                    raise ValueError("本次采集的标注已达上限")
+                if any(row["kind"] == entry["kind"] and row["name"] == entry["name"]
+                       for row in run.inherited + [mark[0] for mark in run.marks]):
+                    raise ValueError("此图层已有同名标注")
+                x, y = entry["vertices"][0]
+                frame = min(run.slam.keyframes, key=lambda f: math.hypot(x - f.pose[0], y - f.pose[1]))
+                offsets = [relative(frame.pose, [a, b, entry.get("yaw", 0.)]) for a, b in entry["vertices"]]
+                run.marks.append((dict(entry, id=secrets.token_hex(8)), frame, offsets))
+            return {"count": len(run.marks)}
 
     def start(self, settings):
         auto = settings.get("auto_capture", True)
@@ -255,6 +321,10 @@ class MappingWorkspace:
         distance = settings.get("distance_m", .35)
         turn = settings.get("turn_deg", 18)
         resolution = settings.get("resolution", .05)
+        radius = settings.get("loop_radius", 1.35)
+        precise = settings.get("precise", False)
+        if type(radius) not in (float, int) or not .5 <= radius <= 2.5 or type(precise) is not bool:
+            raise ValueError("请检查激光匹配模式和回环搜索半径")
         parent, seed = settings.get("continued_from"), settings.get("resume_pose")
         if type(interval) is not int or not 1 <= interval <= 60:
             raise ValueError("拍照间隔须为 1 到 60 秒的整数")
@@ -281,6 +351,8 @@ class MappingWorkspace:
                         y <= seed[1] < y + grid["height"] * grid["resolution"]):
                     raise ValueError("续扫起点超出原地图范围")
                 history = self.archives.history(parent)
+                original = manifest.get("settings") or {}
+                radius, precise = original.get("loop_radius", 1.35), original.get("precise", False)
             try:
                 from websocket import create_connection, WebSocketTimeoutException
             except ImportError as exc:
@@ -289,7 +361,10 @@ class MappingWorkspace:
             try:
                 run = MappingRun(self.root / name, dict(auto_capture=auto, capture_mode=mode,
                                  capture_interval_s=interval, distance_m=distance, turn_deg=turn,
-                                 resolution=resolution), self.camera_available())
+                                 resolution=resolution, loop_radius=radius, precise=precise), self.camera_available())
+                if parent:
+                    from map_annotations import MapAnnotations
+                    run.inherited = MapAnnotations(self.archives).state(parent)["items"]
             except ImportError as exc:
                 raise RuntimeError("缺少激光 SLAM 依赖，请安装 NumPy 和 SciPy") from exc
             run.continued_from, run.resume_pose = parent, seed
@@ -429,6 +504,7 @@ class MappingWorkspace:
                 run.grid.save(target)
                 length, source = run.log_size, run.root / "rosbridge.jsonl"
                 manifest = {"id": name, "status": "sealed", "finished": time.time(), "checkpoint_from": run.root.name,
+                    "settings": run.settings.copy(),
                     "continued_from": run.continued_from, "resume_pose": run.resume_pose,
                     "occupancy_grid": {**run.grid.geometry(), "frame": "slam_map", "image": "map.png", "metadata": "map.yaml"}}
                 with (target / "slam_trajectory.jsonl").open("w", encoding="utf-8") as trajectory:
@@ -437,6 +513,7 @@ class MappingWorkspace:
                                                      "odom_pose": frame.odom.tolist()}) + "\n")
                 if run.continued_from:
                     self.archives.inherit_edits(run.continued_from, target, run.grid.geometry())
+                run.export_marks(target)
             with source.open("rb") as raw, (target / "rosbridge.jsonl").open("wb") as log:
                 while length:
                     chunk = raw.read(min(length, 1024**2))
@@ -460,13 +537,27 @@ class MappingWorkspace:
             return run.grid.preview()
 
     def file(self, name, filename):
+        path = self.root / name
+        if (self.boxfusion and filename in ("zmq_scene_graph.json", "zmq_scene_graph.archive.json")
+                and self.boxfusion.state(path)["status"] == "completed"):
+            return self.boxfusion.result_dir(path) / filename
         if filename not in ("manifest.json", "rosbridge.jsonl", "metadata.jsonl", "map.png", "map.yaml",
                             "slam_trajectory.jsonl"):
             return None
-        path = self.root / name
         if not (path / "manifest.json").is_file():
             return None
         return (path / "received_frames" if filename == "metadata.jsonl" else path) / filename
+
+    def submit_boxfusion(self, name):
+        if self.boxfusion is None:
+            raise ValueError("工作台尚未配置 BoxFusion")
+        batch = self.root / name
+        with self.lock:
+            job = self.boxfusion.submit(batch)
+            if self.run and self.run.root == batch:
+                self.run.boxfusion_submit_error = ""
+            self.last_boxfusion = batch
+            return job
 
     def record(self, run, connect, read_timeout, history=()):
         camera = None
@@ -532,6 +623,7 @@ class MappingWorkspace:
                         run.grid.save(run.root)
                         if not error and run.continued_from:
                             self.archives.inherit_edits(run.continued_from, run.root, run.grid.geometry())
+                        run.export_marks(run.root)
                         run.map_saved = True
                         with (run.root / "slam_trajectory.jsonl").open("w", encoding="utf-8") as output:
                             for frame in run.slam.keyframes:
@@ -559,6 +651,13 @@ class MappingWorkspace:
                 except OSError as exc:
                     run.error = f"封存失败：{exc}"
                     run.status = "error"
+            if (self.boxfusion and run.status == "sealed" and run.trajectory_saved
+                    and run.manifest_written and run.photos):
+                try:
+                    self.submit_boxfusion(run.root.name)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    with self.lock:
+                        run.boxfusion_submit_error = str(exc)
 
     def capture(self, run):
         last_pose = None

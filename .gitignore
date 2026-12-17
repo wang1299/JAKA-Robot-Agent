@@ -46,3 +46,26 @@ model_weights/
 .codex-tmp/
 Thumbs.db
 .DS_Store
+
+# Offline and field runtime output
+.pytest_cache/
+*.token
+*.env
+*.local.json
+*.local.yaml
+*.sqlite*
+media/
+!docs/media/
+!docs/media/**
+batches/
+atlas/
+received_batches/
+map_update_queue/
+tour289/
+*.bin
+*.ply
+*.ckpt
+*.gguf
+*.zip
+*.tar
+*.tar.gz

@@ -2,6 +2,7 @@
 
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -86,7 +87,7 @@ class WorkspaceRGBD:
                             or sum(item.file_size for item in names) > 13 * 1024**2):
                         raise ValueError("树莓派返回的 RGB-D 采集包无效")
                     frame = json.loads(archive.read("frame.json"))
-                    if not isinstance(frame, dict) or frame.get("depth_unit") != "millimeter" or frame.get("camera_serial") != "AY8V74300DG":
+                    if not isinstance(frame, dict) or frame.get("depth_unit") != "millimeter" or frame.get("camera_serial") != os.getenv("JAKA_HEAD_CAM_SN", "SET_HEAD_CAMERA_SERIAL").strip():
                         raise ValueError("树莓派返回的相机序列或深度单位不匹配")
                     jpeg = archive.read("preview_pair.jpg")
                     with tempfile.TemporaryDirectory(prefix=".remote-rgbd-", dir=self.dataset.root) as directory:

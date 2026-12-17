@@ -132,7 +132,9 @@ class Constraint:
 
 
 class LaserSlam:
-    def __init__(self, resolution=.05):
+    def __init__(self, resolution=.05, *, loop_radius=1.35, precise=False):
+        self.loop_radius = loop_radius
+        self.precise = precise
         self.grid = OccupancyGrid(resolution)
         self.keyframes = []
         self.constraints = []
@@ -175,7 +177,7 @@ class LaserSlam:
             self.overlap = None
             return
         self.frames += 1
-        cloud = voxel_sample(hits, .07, 235)
+        cloud = voxel_sample(hits, .05, 380) if self.precise else voxel_sample(hits, .07, 235)
         if self.resume_seed is not None:
             self.tracking = "waiting_for_anchor"
             if len(cloud) >= 24:
@@ -256,7 +258,7 @@ class LaserSlam:
         for index, reference in enumerate(self.keyframes[:last-11]):
             delta = relative(reference.pose, frame.pose)
             distance = np.linalg.norm(delta[:2])
-            if frame.distance - reference.distance >= 4.0 and distance <= 1.35 and abs(delta[2]) <= .75:
+            if frame.distance - reference.distance >= 4.0 and distance <= self.loop_radius and abs(delta[2]) <= .75:
                 candidates.append((distance, index))
         for _, index in sorted(candidates)[:3]:
             region = self.keyframes[max(0, index-2):index+3]

@@ -4,8 +4,8 @@
   "status": "runtime_contract_pending_site_calibration_verification",
   "description": "任务成功结束后提交的增量建图数据规范；采集器和服务器执行此规范，但开启现场采集仍须确认相机标定与旧地图坐标系。",
   "source_evidence": {
-    "initial_collector": "E:/Wechat/chat/xwechat_files/wxid_borx6hkulnyk22_3de0/msg/file/2026-10/jaka_step.py",
-    "server_repository": "/home/lpq/3D_Code-local",
+    "initial_collector": "jaka_step.py",
+    "server_repository": "<BOXFUSION_ROOT>",
     "server_config": "BoxFusion/config/online.server-qwen9b.yaml",
     "verified_sample": "received_batches/july-20260926-042007",
     "sample_first_frame": {
@@ -19,8 +19,8 @@
     "manufacturer": "Orbbec",
     "observed_model": "Gemini 2 L",
     "selection": "serial_number",
-    "project_head_camera_serial": "AY8V74300DG",
-    "project_hand_camera_serial_do_not_substitute": "AY8V74300VF",
+    "project_head_camera_serial": "SET_HEAD_CAMERA_SERIAL",
+    "project_hand_camera_serial_do_not_substitute": "SET_HAND_CAMERA_SERIAL",
     "initial_collector_default_device_index": 0,
     "identity_note": "初始脚本只按设备编号选择，未保存固定序列号；必须确认所选头部相机就是初始标定相机，编号0不保证永远对应头部。",
     "target_stream_fps": 10,

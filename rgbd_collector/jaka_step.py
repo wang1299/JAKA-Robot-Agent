@@ -5,12 +5,14 @@ import argparse
 import base64
 from collections import OrderedDict, deque
 from contextlib import ExitStack
-from ipaddress import IPv4Address, IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 import json
 import multiprocessing
 import os
 import re
 import secrets
+import selectors
+import socket
 import shutil
 import tempfile
 import threading
@@ -27,7 +29,7 @@ from workspace_chassis import WorkspaceControl, WorkspaceDriver
 
 
 HERE = Path(__file__).resolve().parent
-CAMERA_SERIAL = "AY8V74300DG"
+CAMERA_SERIAL = os.getenv("JAKA_HEAD_CAM_SN", "SET_HEAD_CAMERA_SERIAL").strip()
 
 
 def camera_ports():
@@ -326,6 +328,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if getattr(self.server, "trusted_network", False):
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         for key, value in (headers or {}).items():
             self.send_header(key, value)
         self.end_headers()
@@ -341,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
         if lan is not None:
             expected_host = f"{lan.ip}:{self.server.server_port}"
             if host != expected_host or IPv4Address(self.client_address[0]) not in lan.network:
-                self.send_json({"error": "请通过机器人局域网地址访问"}, status=403)
+                self.send_json({"error": "请使用对应网络的工作台地址访问"}, status=403)
                 return False
             origin = self.headers.get("Origin")
             if self.command == "POST" and origin is not None and origin != f"http://{expected_host}":
@@ -350,6 +356,13 @@ class Handler(BaseHTTPRequestHandler):
             if path != "/" and path != "/mapping" and not path.startswith(("/mapping.", "/mapping-", "/api/mapping/")):
                 self.send_json({"error": "此端口只提供建图工作台"}, status=404)
                 return False
+            if getattr(self.server, "trusted_network", False):
+                # Access is explicitly granted to the configured ingress networks.
+                # Control requests still require an exact origin and the collector token.
+                if self.command == "POST" and origin is None:
+                    self.send_json({"error": "请从工作台页面发起操作"}, status=403)
+                    return False
+                return True
             scheme, _, supplied = self.headers.get("Authorization", "").partition(" ")
             if scheme.lower() == "basic" and secrets.compare_digest(supplied.encode(), self.server.lan_auth):
                 return True
@@ -379,6 +392,9 @@ class Handler(BaseHTTPRequestHandler):
         assets = {
             "/mapping": ("mapping.html", "text/html; charset=utf-8"),
             "/mapping.css": ("mapping.css", "text/css; charset=utf-8"),
+            "/mapping-clearance.js": ("mapping-clearance.js", "application/javascript; charset=utf-8"),
+            "/mapping-indoor.js": ("mapping-indoor.js", "application/javascript; charset=utf-8"),
+            "/mapping-console.js": ("mapping-console.js", "application/javascript; charset=utf-8"),
             "/mapping.js": ("mapping.js", "application/javascript; charset=utf-8"),
             "/mapping-drive.js": ("mapping-drive.js", "application/javascript; charset=utf-8"),
             "/mapping-review.js": ("mapping-review.js", "application/javascript; charset=utf-8"),
@@ -391,22 +407,66 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data((HERE / file).read_bytes(), mime)
             return
         mapping = self.server.mapping
+        if path == "/mapping-tour" or path.startswith("/api/mapping/tour/"):
+            from object_scenes import tour_resource
+            try:
+                if mapping is None:
+                    raise FileNotFoundError
+                data, mime = tour_resource(mapping, path)
+            except OSError:
+                self.send_json({"error": "当前地图暂无对应的漫游数据"}, status=404)
+                return
+            self.send_data(data, mime)
+            return
+        if path.startswith("/api/mapping/products/"):
+            from object_scenes import product
+            try:
+                data, mime = product(mapping, path.removeprefix("/api/mapping/products/"))
+                self.send_data(data, mime)
+            except (ValueError, OSError, KeyError, IndexError, TypeError):
+                self.send_json({"error":"地图结果不存在或尚未生成"}, status=404)
+            return
+        if path.startswith("/api/mapping/indoor/"):
+            from indoor_bridge import viewer
+            try:
+                data, mime = viewer.read(path[len("/api/mapping/indoor/"):])
+            except FileNotFoundError:
+                self.send_json({"error": "未找到指定的模型或照片"}, status=404)
+            except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError):
+                self.send_json({"error": "室内模型暂不可用，请检查 18147 服务或稍后刷新"}, status=503)
+            else:
+                self.send_data(data, mime)
+            return
         if path == "/api/mapping/state":
             self.send_json({**mapping.state(), "token": session.token})
             return
         if path == "/api/mapping/archives":
             self.send_json({"batches": mapping.archives.list()})
             return
+        if path == "/api/mapping/current.png":
+            try:
+                identity, geometry, image = self.server.navigation.snapshot()
+                self.send_data(image, "image/png", headers={
+                    "X-Mapping-Frame": json.dumps({**identity, **geometry}, ensure_ascii=True, allow_nan=False)})
+            except (KeyError, TypeError, OSError, ValueError, RuntimeError, OverflowError) as exc:
+                self.send_json({"error": str(exc)}, status=503)
+            return
         if path == "/api/mapping/telemetry":
             self.send_json({"telemetry": self.server.telemetry.read(),
                             "map": self.server.navigation.current_summary()})
             return
-        map_tool = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/(annotations|check|revised\.png)", path)
+        map_tool = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/(annotations|check|revised\.png|finished\.png|map\.zip)", path)
         if map_tool:
             batch, operation = map_tool.groups()
             try:
                 if operation == "annotations":
                     self.send_json(self.server.annotations.state(batch))
+                elif operation == "finished.png":
+                    from object_scenes import archive_display
+                    self.send_data(archive_display(mapping,batch), "image/png")
+                elif operation == "map.zip":
+                    self.send_data(mapping.archives.package(batch), "application/zip",
+                                   headers={"Content-Disposition": f'attachment; filename="{batch}-map.zip"'})
                 elif operation == "check":
                     self.send_json(mapping.archives.check(batch))
                 else:
@@ -607,6 +667,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.control_only:
             self.send_json({"error": "此端口用于底盘遥控"}, status=404)
             return
+        rescan = re.fullmatch(r"/api/mapping/sahi/(start|status|stop)", self.path)
+        if rescan:
+            if not self.authorized():
+                return
+            from atlas_search import search
+            try:
+                result = search.request(self.server.mapping, rescan[1], self.read_settings(1024))
+            except (OSError, KeyError, IndexError, TypeError, OverflowError, json.JSONDecodeError):
+                self.send_json({"error": "切片检索暂不可用，请检查单卡机 GPU 服务及网络后重试"}, status=503)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            else:
+                self.send_json(result)
+            return
         if self.path == "/api/mapping/chassis/soft-stop":
             if not self.authorized():
                 return
@@ -671,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, RuntimeError, OSError) as exc:
                 self.send_json({"error": str(exc)}, status=409)
             return
-        archive = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/(edit|activate|localize|navigate|cancel)",
+        archive = re.fullmatch(r"/api/mapping/archive/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})/(edit|activate|localize|navigate|cancel|rename|duplicate)",
                                self.path)
         if archive:
             if not self.authorized():
@@ -681,7 +755,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with navigation.lock:
                     settings = self.read_settings()
-                    if operation == "edit":
+                    if operation in ("rename", "duplicate"):
+                        result = navigation.details(self.server.mapping.archives.library(batch, operation, settings))
+                    elif operation == "edit":
                         if navigation.goal and navigation.goal["batch"] == batch:
                             navigation.require_idle()
                         self.server.mapping.archives.edit(batch, settings)
@@ -689,6 +765,23 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         result = getattr(navigation, operation)(batch, settings)
                 self.send_json(result)
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        boxfusion = re.fullmatch(r"/api/mapping/boxfusion/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})", self.path)
+        if boxfusion:
+            if not self.authorized():
+                return
+            try:
+                self.send_json(self.server.mapping.submit_boxfusion(boxfusion[1]), status=202)
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=409)
+            return
+        if self.path == "/api/mapping/mark":
+            if not self.authorized():
+                return
+            try:
+                self.send_json(self.server.mapping.mark(self.read_settings()))
             except (ValueError, RuntimeError, OSError) as exc:
                 self.send_json({"error": str(exc)}, status=409)
             return
@@ -738,6 +831,60 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(row, status=201)
 
 
+class TailnetServer(ThreadingHTTPServer):
+    """Only accept traffic delivered by the Pi's Tailscale interface."""
+
+    def server_bind(self):
+        # WLAN can also be in 100.64.0.0/10. A prefix check alone is insufficient.
+        self.ifindex = socket.if_nametoindex("tailscale0")
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"tailscale0\0")
+        super().server_bind()
+
+
+def serve_workbench(interfaces, port, shared):
+    """Both network listeners use one controller, one collector and one map."""
+    servers = {}
+    retry_at = {}
+    try:
+        with selectors.DefaultSelector() as ready:
+            while True:
+                now = time.monotonic()
+                for server_type, interface in interfaces:
+                    server = servers.get(interface)
+                    if server is not None and server_type is TailnetServer:
+                        try:
+                            same_device = server.ifindex == socket.if_nametoindex("tailscale0")
+                        except OSError:
+                            same_device = False
+                        if not same_device:
+                            ready.unregister(server)
+                            server.server_close()
+                            del servers[interface]
+                    if interface in servers or now < retry_at.get(interface, 0):
+                        continue
+                    try:
+                        server = server_type((str(interface.ip), port), Handler)
+                    except OSError as exc:
+                        # The wired LAN and Tailscale may come up in either order on boot.
+                        print(f"等待工作台入口 {interface.ip}:{port} ({exc})", flush=True)
+                        retry_at[interface] = now + 5
+                        continue
+                    servers[interface] = server
+                    for attr, value in shared.items():
+                        setattr(server, attr, value)
+                    server.lan = interface
+                    server.timeout = 0
+                    ready.register(server, selectors.EVENT_READ)
+                    print(f"建图工作台 http://{interface.ip}:{port}/mapping", flush=True)
+                if not servers:
+                    raise RuntimeError("所有建图工作台入口均不可用")
+                for key, _ in ready.select(timeout=2):
+                    key.fileobj.handle_request()
+    finally:
+        for server in servers.values():
+            server.server_close()
+
+
 class ControlRelayHandler(Handler):
     """Keep the workbench's trusted loopback relay connections open."""
 
@@ -748,8 +895,12 @@ class ControlRelayHandler(Handler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8082)
-    parser.add_argument("--lan-bind", type=IPv4Interface, help="机器人局域网的 IPv4 地址和掩码，例如 192.168.10.71/24")
-    parser.add_argument("--lan-auth-file", type=Path, help="局域网账号密码文件，使用一行 username:password")
+    parser.add_argument("--lan-bind", type=IPv4Interface, help="机器人局域网的 IPv4 地址和掩码，例如 192.168.10.42/24")
+    parser.add_argument("--tailscale-bind", type=IPv4Address, help="同时在树莓派 tailscale0 的指定 IPv4 地址提供建图工作台")
+    access = parser.add_mutually_exclusive_group()
+    access.add_argument("--lan-auth-file", type=Path, help="局域网账号密码文件，使用一行 username:password")
+    access.add_argument("--trusted-network", action="store_true",
+                        help="允许受信任的机器人局域网和已绑定的 Tailscale 客户端免登录访问工作台")
     parser.add_argument("--data", type=Path, default=HERE / "received_frames" / "received_frames")
     parser.add_argument("--chassis-status-url", default="http://192.168.10.10:9001/api/robot_status")
     parser.add_argument("--chassis-tcp-port", type=int, help="使用同一主机的底盘原生 TCP 端口进行遥控")
@@ -758,23 +909,37 @@ def main():
     parser.add_argument("--control-only", action="store_true", help="只提供遥控、底盘状态及位姿接口")
     parser.add_argument("--slam-url", default="ws://192.168.10.10:9090/")
     parser.add_argument("--mapping-data", type=Path, help="建图批次目录，默认为采集目录旁的 mapping_batches")
+    parser.add_argument("--boxfusion-profile", type=Path, help="封存后自动提交 BoxFusion 的服务器配置")
     parser.add_argument("--agent-port", type=int, default=8080, help="核对本机 Agent 任务状态的端口")
     parser.add_argument("--agent-probe-url", help="通过 SSH 转发的树莓派 Agent 占用检查地址")
     args = parser.parse_args()
     lan = args.lan_bind
+    if args.tailscale_bind is not None:
+        if lan is None or not hasattr(socket, "SO_BINDTODEVICE"):
+            parser.error("--tailscale-bind 需在支持网卡绑定的 Linux 上与 --lan-bind 一起使用")
+        if args.tailscale_bind not in IPv4Network("100.64.0.0/10") or args.tailscale_bind == lan.ip:
+            parser.error("请使用树莓派独立的 Tailscale IPv4 地址")
+        tailnet = IPv4Interface(f"{args.tailscale_bind}/10")
     lan_auth = None
     if lan is not None:
         if args.control_only or not lan.ip.is_private or lan.ip.is_loopback or lan.ip.is_link_local:
             parser.error("请提供树莓派在机器人局域网内的私有 IPv4 地址")
+        if args.trusted_network:
+            private_lans = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+            if lan.network.prefixlen < 24 or not any(lan.ip in IPv4Network(net) for net in private_lans):
+                parser.error("免登录只适用于限定的机器人私有网段，掩码长度至少为 24")
+        elif not args.lan_auth_file:
+            parser.error("请指定 --lan-auth-file 或显式选择 --trusted-network")
+    elif args.lan_auth_file or args.trusted_network:
+        parser.error("网络访问选项需与 --lan-bind 一起使用")
+    if args.lan_auth_file:
         try:
-            login = args.lan_auth_file.read_text(encoding="ascii").strip() if args.lan_auth_file else ""
+            login = args.lan_auth_file.read_text(encoding="ascii").strip()
         except (OSError, UnicodeError):
             parser.error("无法读取局域网账号密码文件")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,24}:[A-Za-z0-9_-]{24,96}", login):
             parser.error("局域网账号密码文件须包含一行 username:password，密码至少 24 位")
         lan_auth = base64.b64encode(login.encode("ascii"))
-    elif args.lan_auth_file:
-        parser.error("--lan-auth-file 需与 --lan-bind 一起使用")
     if urlsplit(args.chassis_status_url).path != "/api/robot_status":
         parser.error("请提供底盘的只读 /api/robot_status 接口")
     if args.chassis_tcp_port is not None and not 1 <= args.chassis_tcp_port <= 65535:
@@ -808,10 +973,15 @@ def main():
         from workspace_rgbd import WorkspaceRGBD
 
         remote_rgbd = WorkspaceRGBD(args.camera_proxy_port)
+    boxfusion = None
+    if args.boxfusion_profile is not None:
+        from boxfusion_jobs import BoxFusionJobs
+
+        boxfusion = BoxFusionJobs(args.boxfusion_profile)
     mapping = MappingWorkspace((args.mapping_data or dataset.root.parent / "mapping_batches").resolve(),
                                args.slam_url, remote_rgbd or session,
                                remote_rgbd.available if remote_rgbd else lambda: bool(camera_ports()),
-                               remote_rgbd=remote_rgbd)
+                               remote_rgbd=remote_rgbd, boxfusion=boxfusion)
     navigation = None
     annotations = telemetry = None
     if not args.control_only:
@@ -836,31 +1006,30 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             parser.exit(1, "这个数据目录已有采集服务在运行\n")
-        handler = ControlRelayHandler if args.control_only else Handler
-        bind_host = str(lan.ip) if lan else "127.0.0.1"
-        with ThreadingHTTPServer((bind_host, args.port), handler) as server:
-            server.collector = session
-            server.mapping = mapping
-            server.control = control
-            server.navigation = navigation
-            server.annotations = annotations
-            server.telemetry = telemetry
-            server.control_only = args.control_only
-            server.lan = lan
-            server.lan_auth = lan_auth
-            server.daemon_threads = args.control_only
-            print(f"采集页 http://{bind_host}:{args.port} | 数据目录 {dataset.root}", flush=True)
-            try:
-                server.serve_forever()
-            except KeyboardInterrupt:
-                pass
-            finally:
-                if telemetry:
-                    telemetry.close()
-                control.close()
-                mapping.close()
-                with session.lock:
-                    session.close_camera()
+        shared = dict(collector=session, mapping=mapping, control=control, navigation=navigation,
+                      annotations=annotations, telemetry=telemetry, control_only=args.control_only,
+                      lan_auth=lan_auth, trusted_network=args.trusted_network, daemon_threads=args.control_only)
+        try:
+            if args.tailscale_bind is not None:
+                serve_workbench([(ThreadingHTTPServer, lan), (TailnetServer, tailnet)], args.port, shared)
+            else:
+                handler = ControlRelayHandler if args.control_only else Handler
+                bind_host = str(lan.ip) if lan else "127.0.0.1"
+                with ThreadingHTTPServer((bind_host, args.port), handler) as server:
+                    for attr, value in shared.items():
+                        setattr(server, attr, value)
+                    server.lan = lan
+                    print(f"采集页 http://{bind_host}:{args.port} | 数据目录 {dataset.root}", flush=True)
+                    server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if telemetry:
+                telemetry.close()
+            control.close()
+            mapping.close()
+            with session.lock:
+                session.close_camera()
     return 0
 
 

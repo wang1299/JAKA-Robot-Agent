@@ -9,7 +9,6 @@ let state = {status: "idle"};
 let action = false;
 let actionError = "";
 let feedError = "";
-let zoom = 1;
 let lastImage = "";
 let gridView = null;
 let gridRequest = "";
@@ -41,34 +40,38 @@ function paint() {
     canvas.height = Math.round(height * dpr);
   }
   drawing.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawing.fillStyle = "#101e1d";
+  drawing.fillStyle = "#dcdcdc";
   drawing.fillRect(0, 0, width, height);
 
-  const scan = state.scan || [];
-  const trail = state.trail || [];
-  const position = state.position;
+  const run=desk.useRun();
+  const scan = run && (state.scan_online || state.status==="sealed") ? state.scan || [] : [];
+  const trail = run ? state.trail || [] : [];
+  const idle = desk.idleMap(), viewport = desk.view();
+  const position = run ? state.position : desk.poseFor(idle?.geometry);
   const points = [...scan, ...trail, ...(position ? [position] : [])];
-  const map = $("layer-grid").checked ? gridView : null;
-  if (map) {
-    const {origin, width, height, resolution} = map.geometry;
+  const gridSource = run ? gridView : idle;
+  const map = $("layer-grid").checked ? gridSource : null;
+  if (gridSource) {
+    const {origin, width, height, resolution} = gridSource.geometry;
     points.push(origin, [origin[0] + width * resolution, origin[1] + height * resolution]);
   }
   $("empty-map").hidden = points.length > 0;
   const extent = points.reduce((box, [x, y]) => [
     Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y),
   ], [Infinity, Infinity, -Infinity, -Infinity]);
-  const center = $("follow").checked && position ? position
+  const middle = $("follow").checked && position ? position
     : points.length ? [(extent[0] + extent[2]) / 2, (extent[1] + extent[3]) / 2] : [0, 0];
   const px = points.length
-    ? zoom * Math.min(110, (width - 55) / Math.max(4, extent[2] - extent[0]),
-      (height - 70) / Math.max(4, extent[3] - extent[1]))
+    ? viewport.z * Math.max(.01,Math.min(140, (width - 75) / Math.max(4, extent[2] - extent[0]),
+      (height - 96) / Math.max(4, extent[3] - extent[1])))
     : 42;
+  const center = [middle[0]-viewport.x/px, middle[1]+viewport.y/px];
   const project = ([x, y]) => [width / 2 + (x - center[0]) * px, height / 2 - (y - center[1]) * px];
   transform = points.length ? {center, px, width, height} : null;
   const gridMeters = [0.25, 0.5, 1, 2, 5, 10, 20].find(step => step * px >= 29) || 50;
   const grid = gridMeters * px;
   const [gridX, gridY] = project([0, 0]);
-  drawing.strokeStyle = "#253d37";
+  drawing.strokeStyle = "rgba(72,83,90,0.06)";
   drawing.lineWidth = 1;
   drawing.beginPath();
   for (let x = ((gridX % grid) + grid) % grid; x < width; x += grid) {
@@ -87,14 +90,10 @@ function paint() {
     drawing.imageSmoothingEnabled = false;
     drawing.drawImage(map.image, left, top, width * resolution * px, height * resolution * px);
   }
-  drawing.fillStyle = "#86d7c1";
-  for (const point of $("layer-scan").checked ? scan : []) {
-    const [x, y] = project(point);
-    drawing.fillRect(x, y, 2.2, 2.2);
-  }
+  desk.drawLaser(drawing,project,position,$("layer-scan").checked,false,run?scan:null);
   if (trail.length && $("layer-trail").checked) {
     drawing.lineWidth = 2.5;
-    drawing.strokeStyle = "#42aaff";
+    drawing.strokeStyle = "#2675c2";
     drawing.lineJoin = "round";
     drawing.beginPath();
     trail.forEach((point, index) => {
@@ -104,39 +103,8 @@ function paint() {
     });
     drawing.stroke();
   }
-  if (position) {
-    const [x, y] = project(position);
-    drawing.save();
-    drawing.translate(x, y);
-    drawing.rotate(-position[2]);
-    drawing.beginPath();
-    drawing.moveTo(12, 0);
-    drawing.lineTo(-7, -7);
-    drawing.lineTo(-5, 0);
-    drawing.lineTo(-7, 7);
-    drawing.closePath();
-    drawing.fillStyle = "#f5bf73";
-    drawing.fill();
-    drawing.restore();
-  }
-  if (measurement.length) {
-    const [a, ...segments] = measurement.map(project);
-    drawing.strokeStyle = "#ffc987";
-    drawing.fillStyle = "#ffc987";
-    drawing.lineWidth = 2;
-    drawing.beginPath();
-    drawing.moveTo(...a);
-    for (const point of segments) drawing.lineTo(...point);
-    drawing.stroke();
-    for (const [x, y] of [a, ...segments]) {
-      drawing.beginPath();
-      drawing.arc(x, y, 4, 0, Math.PI * 2);
-      drawing.fill();
-    }
-  }
-  $("scale").hidden = points.length === 0;
-  $("scale").textContent = gridMeters + " m";
-  $("scale").style.width = Math.min(160, grid) + "px";
+  $("scale").hidden = !transform;
+  desk.drawExtras(drawing, transform, project, gridSource, position);
 }
 
 function refreshGrid() {
@@ -153,7 +121,7 @@ function refreshGrid() {
   const image = new Image();
   image.onload = () => {
     if (state.id !== run || gridRequest !== key) return;
-    gridView = {run, key, image, geometry};
+    gridView = {run, key, image:desk.colourMap(image,true), geometry};
     paint();
   };
   image.onerror = () => { if (gridRequest === key) gridRequest = ""; };
@@ -170,6 +138,8 @@ function update() {
   $("start").disabled = !up || action;
   $("stop").hidden = !active;
   $("stop").disabled = action || status === "stopping" || !up;
+  $("stop").textContent = state.boxfusion ? "保存并生成拟物体地图" : "保存";
+  $("stop").title = "结束扫图并封存本批次";
   $("scan-checkpoint").hidden = !active;
   $("scan-checkpoint").disabled = action || !up || status !== "recording" || !state.grid?.revision;
   $("photo").disabled = action || !up || status !== "recording" || !state.camera_available
@@ -180,6 +150,7 @@ function update() {
   badge($("run-status"), label, status === "recording" || status === "sealed" ? "active" : status === "error" ? "warn" : "");
   badge($("camera-status"), state.camera_available ? "设备已识别" : "未检测到相机",
     state.camera_available ? "active" : "warn");
+  // Keep the acquisition error visible in every workspace.
   const warning = actionError || feedError || state.error
     || (status === "recording" && !state.scan_online && state.started && Date.now() / 1000 - state.started > 4 ? "等待底盘激光扫描" : "");
   $("notice").textContent = warning;
@@ -228,8 +199,31 @@ function update() {
   $("grid-stage").dataset.tone = frames ? "active" : "";
   $("grid-stage-text").textContent = state.map_saved ? "已保存地图"
     : frames ? (slam.keyframes || 0) + " 个关键帧" : "待录入激光";
+  updateBoxFusion();
   refreshGrid();
   paint();
+}
+
+function updateBoxFusion() {
+  const job = state.boxfusion;
+  const batch = state.id || job?.batch_id;
+  const complete = job?.status === "completed";
+  const messages = {idle: "等待封存批次", queued: "等待服务器处理", running: "正在生成拟物体地图",
+    interrupted: "建图任务中断", failed: "拟物体建图失败", completed: "拟物体地图已生成"};
+  const title = job?.stage || (job ? messages[job.status] || "待开始" : "生成服务待接入");
+  $("boxfusion-stage-text").textContent = title;
+  $("boxfusion-stage").dataset.tone = complete || job?.status === "running" ? "active" : "";
+  $("boxfusion-status").hidden = !job;
+  $("boxfusion-status").textContent = [title, complete ? job.stats.num_objects + " 个拟物体" + (job.sahi_error ? " · SAHI 未完成" : job.candidates!=null ? " · " + job.candidates + " 个 SAHI 候选" : "") : job?.message]
+    .filter(Boolean).join(" · ");
+  $("boxfusion-view").hidden = !complete || !batch;
+  $("boxfusion-result").hidden = !complete || !batch;
+  if (complete && batch) $("boxfusion-result").href = "/api/mapping/files/" + batch + "/zmq_scene_graph.json";
+  const submit = $("boxfusion-submit");
+  submit.textContent = job?.sahi_error ? "重试 SAHI 重搜" : "生成拟物体地图";
+  submit.hidden = !job || !batch || !(state.status === "sealed" || !state.id)
+    || !(["idle", "interrupted", "failed"].includes(job.status) || job.sahi_error);
+  submit.disabled = action || !token;
 }
 
 async function refresh() {
@@ -284,69 +278,47 @@ function updateCaptureControls(locked) {
 }
 
 function captureSettings() {
-  if (!$("auto").checked) return {auto_capture: false};
+  const radius=$("loop-radius");
+  if (!radius.reportValidity()) {
+    if (!desk.reviewing()) desk.selectTab("setup");
+    desk.toast("回环半径须为 0.5–2.5 米，步长 0.05 米"); return null;
+  }
+  const options = {loop_radius:radius.valueAsNumber, precise:$("precision").value==="dense"};
+  if (!$("auto").checked) return {...options, auto_capture: false};
   const mode = state.timed_capture ? $("capture-mode").value : "pose";
   if (mode === "interval") {
     const interval = $("capture-interval");
     return interval.reportValidity()
-      ? {auto_capture: true, capture_mode: mode, capture_interval_s: interval.valueAsNumber} : null;
+      ? {...options, auto_capture: true, capture_mode: mode, capture_interval_s: interval.valueAsNumber} : null;
   }
   const distance = $("step-distance");
   const turn = $("step-turn");
   return distance.reportValidity() && turn.reportValidity()
-    ? {auto_capture: true, capture_mode: mode, distance_m: distance.valueAsNumber, turn_deg: turn.valueAsNumber}
+    ? {...options, auto_capture: true, capture_mode: mode, distance_m: distance.valueAsNumber, turn_deg: turn.valueAsNumber}
     : null;
 }
 
 for (const id of ["auto", "capture-mode"]) $(id).addEventListener("change", update);
 $("start").addEventListener("click", () => {
   const settings = captureSettings();
-  if (!settings) return;
-  zoom = 1;
+  if (!settings) { desk.setMode("live");desk.selectTab("setup"); return; }
+  desk.reset("live");
   measurement = [];
   send("start", {...settings, resolution: Number($("scan-resolution").value)});
 });
 $("stop").addEventListener("click", () => send("stop"));
+$("boxfusion-submit").addEventListener("click", () => {
+  const batch = state.id || state.boxfusion?.batch_id;
+  if (batch) send("boxfusion/" + encodeURIComponent(batch));
+});
 $("scan-checkpoint").addEventListener("click", () => send("checkpoint"));
 $("photo").addEventListener("click", () => send("photo"));
-$("zoom-in").addEventListener("click", () => { zoom = Math.min(zoom * 1.3, 6); paint(); });
-$("zoom-out").addEventListener("click", () => { zoom = Math.max(zoom / 1.3, .3); paint(); });
-$("zoom-reset").addEventListener("click", () => { zoom = 1; paint(); });
-for (const id of ["layer-grid", "layer-scan", "layer-trail", "follow"]) $(id).addEventListener("change", paint);
-$("measure").addEventListener("click", () => {
-  measuring = !measuring;
-  measurement = [];
-  $("measure").setAttribute("aria-pressed", String(measuring));
-  canvas.parentElement.dataset.measure = String(measuring);
-  $("measure-reset").hidden = !measuring;
-  $("measure-value").textContent = measuring ? "在地图上依次选点" : "";
-  paint();
-});
-$("measure-reset").addEventListener("click", () => {
-  measurement = [];
-  $("measure-value").textContent = "在地图上依次选点";
-  paint();
-});
-canvas.addEventListener("click", event => {
-  if (!measuring || !transform) return;
-  const {center, px, width, height} = transform;
-  if (measurement.length >= 128) return;
-  measurement.push([center[0] + (event.offsetX - width / 2) / px,
-    center[1] - (event.offsetY - height / 2) / px]);
-  let total = 0, segment = 0;
-  for (let i = 1; i < measurement.length; i++) {
-    segment = Math.hypot(measurement[i][0] - measurement[i - 1][0], measurement[i][1] - measurement[i - 1][1]);
-    total += segment;
-  }
-  $("measure-value").textContent = measurement.length > 1
-    ? "末段 " + segment.toFixed(2) + " m · 累计 " + total.toFixed(2) + " m" : "选择第二点";
-  paint();
-});
-new ResizeObserver(paint).observe(canvas);
+for (const id of ["layer-grid", "layer-scan", "layer-trail", "follow", "show-marks"]) $(id).addEventListener("change", paint);
+window.addEventListener("DOMContentLoaded",()=>new ResizeObserver(paint).observe(canvas));
 
 async function poll() {
   await refresh();
-  window.setTimeout(poll, 700);
+  window.setTimeout(poll, document.hidden ? 1800 : state.status === "recording" ? 320 : 850);
 }
-poll();
+window.addEventListener("DOMContentLoaded",poll);
 

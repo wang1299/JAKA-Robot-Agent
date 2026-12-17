@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>室内实景重建 · JAKA</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172f3c;font:14px system-ui,"Microsoft YaHei",sans-serif;display:grid;grid-template-rows:auto 1fr auto;height:100dvh;background:white}
+header,footer,nav,.brand,.pair{display:flex;align-items:center;gap:12px}header,footer{padding:14px 22px;justify-content:space-between}header{border-bottom:1px solid #dee7e8}footer{border-top:1px solid #dee7e8}
+b{font-size:17px}.brand svg{width:30px;color:#008378}.brand strong{font-size:20px;letter-spacing:.03em}i{height:20px;border-right:1px solid #d3dede}small,#info{font-size:13px;color:#53707a}button,select{font:inherit;color:#153446;padding:8px 14px;border:1px solid #d5e0e4;border-radius:8px;background:white;cursor:pointer}button:hover{background:#eff6f7}button:disabled{opacity:.5}
+nav{gap:3px;padding:3px;background:#eef3f5;border-radius:10px}nav button{background:transparent;color:#536879;border:1px solid transparent}
+nav button.active{background:white;border-color:#dce6e7;color:#00766d;box-shadow:0 1px 3px #0d393715;font-weight:600}
+main{min-height:0;position:relative;background:#f4f5f5;overflow:hidden;display:grid;place-items:center}main.dark{background:#101414}
+canvas,#image{position:absolute;width:100%;height:100%;object-fit:contain;touch-action:none}canvas{cursor:grab}canvas:active{cursor:grabbing}
+#caption,#error{position:absolute;left:20px;bottom:16px;color:#35505c;background:#ffffffee;padding:9px 14px;border:1px solid #dee7e9;border-radius:8px;pointer-events:none}
+#error{top:20px;bottom:auto;color:#a33119}
+#stats{font-variant-numeric:tabular-nums;color:#526973;font-size:13px}#stats strong{color:#07746b}
+@media(max-width:840px){header,footer{flex-wrap:wrap;gap:8px;padding:10px}#stats{display:none}nav button,button,select{padding:6px 10px}.brand strong{font-size:16px}.brand b{font-size:15px}#caption{bottom:6px;left:8px;font-size:12px;padding:6px}#info{font-size:12px}.pair{gap:5px}}
+#compare{position:absolute;inset:0 0 50px;gap:2px;grid-template-columns:1fr 1fr}
+#compare:not([hidden]){display:grid}#compare figure{margin:0;min-height:0;min-width:0;position:relative;background:#13181b}
+figure img{width:100%;height:100%;object-fit:contain;position:absolute}
+figure figcaption{position:absolute;top:12px;left:12px;border-radius:6px;background:#0b1e29ba;color:white;padding:6px 11px}
+@media(max-aspect-ratio:5/4){#compare{grid-template-columns:1fr;grid-template-rows:1fr 1fr}}
+</style>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 9l14-7 14 7-14 7zM2 16l14 7 14-7M2 23l14 7 14-7"/></svg><strong>JAKA</strong><i></i><b>室内高斯重建</b></div>
+<nav><button id="still" class="active">完整渲染</button><button id="pair">原图对照</button><button id="orbit">交互预览</button></nav><span id="stats"></span>
+</header>
+<main><img id="image" alt="室内重建渲染"><canvas hidden></canvas><div id="compare" hidden><figure><img id="ref" alt="相机原图"><figcaption>相机原图</figcaption></figure><figure><img id="recon" alt="高斯场景渲染"><figcaption id="rightTitle">高斯重建</figcaption></figure></div><div id="caption"></div><div id="error" hidden></div></main>
+<footer><div class="pair"><button id="back" aria-label="前一视角">‹</button><select aria-label="观察视角" id="view"></select><button id="next" aria-label="后一视角">›</button><button id="reset">复位</button></div><span id="info"></span></footer>
+<script>
+const data=/*VIEW_LIST*/null;
+const $=id=>document.getElementById(id), canvas=document.querySelector("canvas"), main=document.querySelector("main");
+const labels={room:"全景斜俯视",top:"顶部俯视",oblique:"侧上方"};
+const label=v=>labels[v.name]||(v.name.startsWith("cam")?"采集视角 ":"偏移视角 · 参考帧 ")+(Number(v.name.match(/[0-9]+/)[0])+1);
+for(const [i,v] of data.views.entries())$("view").add(new Option(label(v),i));
+$("stats").innerHTML="<strong>InfiniSplat v3</strong>　"+data.frames+" 帧　"+data.resolution.join(" × ")+"　"+(data.count/1e4).toFixed(1)+" 万高斯";
+$("pair").hidden=!Object.keys(data.originals).length;
+let compare=false,live=false,render=null,cam,drag,view,raf=0;
+const plus=(a,b)=>a.map((x,i)=>x+b[i]),times=(a,n)=>a.map(x=>x*n),dot=(a,b)=>a.reduce((t,x,i)=>t+x*b[i],0);
+const unit=v=>times(v,1/Math.hypot(...v)),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+function select(){
+ view=data.views[+$("view").value];const v=view,m=v.mat;
+ if(compare && labels[v.name]){mode(false);return}
+ if(compare){
+  $("ref").src=data.originals[v.name.match(/[0-9]+/)[0]];
+  $("recon").src=v.image;
+  $("rightTitle").textContent=v.name.startsWith("offset")?"高斯重建 · 偏移视角":"高斯重建 · 同一位姿";
+ }
+ const col=i=>m.map(r=>r[i]);
+ cam={eye:col(3),right:col(0),down:col(1),front:col(2),distance:(v.distance||1.7)*data.unit};
+ $("image").src=v.image;
+ main.classList.toggle("dark",v.bg<.5);
+ $("caption").textContent=label(v)+(labels[v.name]?"　已隐藏 2.5 米以上区域":v.name.startsWith("offset")?"　相机右移 12 cm、前移 5.5 cm":"　按采集位姿渲染");
+ $("info").textContent=compare?"原图与完整渲染 · 左右键切换视角":live?"预览 "+(data.subset/1e4).toFixed(1)+" 万高斯 · 拖动旋转，滚轮缩放，Shift 拖动平移":"全部高斯渲染 · 左右键切换视角";
+ schedule();
+}
+function schedule(){if(live&&render&&!raf)raf=requestAnimationFrame(()=>{raf=0;if(live)render()})}
+function setup(){
+ const gl=canvas.getContext("webgl2",{antialias:false,alpha:false});
+ if(!gl)throw Error("此设备未启用 WebGL 2，请使用完整渲染。");
+ const program=gl.createProgram();
+ function shader(type,src){
+  const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+  gl.attachShader(program,s)
+ }
+ shader(gl.VERTEX_SHADER,`#version 300 es
+ precision highp float;
+ precision highp usampler2D;
+ layout(location=0) in uint idx;
+ uniform usampler2D points;
+ uniform mat3 R; uniform vec3 eye; uniform vec4 K; uniform vec2 screen; uniform vec2 clip;
+ out vec4 color; out vec2 uv;
+ vec4 decodeBytes(uint n){return vec4(uvec4(n,n>>8u,n>>16u,n>>24u)&uvec4(255u))/255.;}
+ void main(){
+  ivec2 tc=ivec2(int(idx&1023u)*2,int(idx>>10u));
+  uvec4 a=texelFetch(points,tc,0), b=texelFetch(points,tc+ivec2(1,0),0);
+  vec3 world=uintBitsToFloat(a.xyz);vec3 p=R*(world-eye);
+  gl_Position=vec4(2.,2.,2.,1.);
+  if(world.z>clip.y||p.z<clip.x)return;
+  vec2 pos=K.xy*p.xy/p.z+K.zw;
+  if(any(greaterThan(abs(pos-.5*screen),.75*screen)))return;
+  vec3 scale=uintBitsToFloat(uvec3(a.w,b.xy));
+  vec4 q=normalize(decodeBytes(b.w)*255.-128.);
+  float w=q.x,x=q.y,y=q.z,z=q.w;
+  mat3 rot=mat3(1.-2.*(y*y+z*z),2.*(x*y+w*z),2.*(x*z-w*y),
+                2.*(x*y-w*z),1.-2.*(x*x+z*z),2.*(y*z+w*x),
+                2.*(x*z+w*y),2.*(y*z-w*x),1.-2.*(x*x+y*y));
+  mat3 t=transpose(R*rot);
+  vec3 gx=(t*vec3(1.,0.,-p.x/p.z))*scale*K.x/p.z;
+  vec3 gy=(t*vec3(0.,1.,-p.y/p.z))*scale*K.y/p.z;
+  float A=dot(gx,gx)+.3,B=dot(gx,gy),D=dot(gy,gy)+.3;
+  float L=sqrt(A);
+  uv=vec2((gl_VertexID&1)==0?-3.:3.,(gl_VertexID&2)==0?-3.:3.);
+  vec2 delta=mat2(L,B/L,0.,sqrt(max(.001,D-B*B/A)))*uv;
+  vec2 ndc=(pos+delta)*2./screen-1.;
+  gl_Position=vec4(ndc.x,-ndc.y,0.,1.);color=decodeBytes(b.z);
+ }`);
+ shader(gl.FRAGMENT_SHADER,`#version 300 es
+ precision highp float;in vec4 color;in vec2 uv;out vec4 frag;
+ void main(){float a=min(.99,color.a*exp(-.5*dot(uv,uv)));if(a<.0039)discard;frag=vec4(color.rgb*a,a);}`);
+ gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+ gl.useProgram(program);
+ const U=name=>gl.getUniformLocation(program,name);
+ const n=data.subset,h=Math.ceil(n/1024);
+ const buf=new ArrayBuffer(32768*h),bytes=new Uint8Array(buf),values=new Float32Array(buf);
+ const encoded=$("binary").textContent.trim();
+ for(let i=0,j=0;i<encoded.length;i+=524288){
+  let raw=atob(encoded.slice(i,i+524288));for(let k=0;k<raw.length;k++)bytes[j++]=raw.charCodeAt(k);
+ }
+ const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32UI,2048,h,0,gl.RGBA_INTEGER,gl.UNSIGNED_INT,new Uint32Array(buf));
+ gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ const indices=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,indices);
+ gl.enableVertexAttribArray(0);gl.vertexAttribIPointer(0,1,gl.UNSIGNED_INT,0,0);gl.vertexAttribDivisor(0,1);
+ const order=new Uint32Array(n),depth=new Int32Array(n),hist=new Uint32Array(65536);
+ let last=null;
+ return function draw(){
+  const c=cam,v=view,f=c.front;
+  if(!last||dot(last,f)<.999998){
+    hist.fill(0);let min=Infinity,max=-Infinity;
+    for(let i=0,j=0;i<n;i++,j+=8){
+     const d=depth[i]=Math.round(1e5*(values[j]*f[0]+values[j+1]*f[1]+values[j+2]*f[2]));
+     if(d<min)min=d;if(d>max)max=d;
+    }
+    const scl=65535/Math.max(1,max-min);
+    for(let i=0;i<n;i++)hist[depth[i]=Math.min(65535,Math.floor((max-depth[i])*scl))]++;
+    for(let i=0,k=0;i<65536;i++){const z=hist[i];hist[i]=k;k+=z}
+    for(let i=0;i<n;i++)order[hist[depth[i]]++]=i;
+    gl.bufferData(gl.ARRAY_BUFFER,order,gl.DYNAMIC_DRAW);last=f;
+  }
+  const dpr=Math.min(1.6,devicePixelRatio,1800/main.clientWidth);
+  const w=Math.round(main.clientWidth*dpr),height=Math.round(main.clientHeight*dpr);
+  if(canvas.width!==w||canvas.height!==height){canvas.width=w;canvas.height=height;}
+  const s=Math.min(w/v.size[0],height/v.size[1]),k=v.lens;
+  gl.viewport(0,0,w,height);gl.clearColor(v.bg,v.bg,v.bg,1);gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.uniform2f(U("screen"),w,height);gl.uniform4f(U("K"),k[0]*s,k[1]*s,(w-v.size[0]*s)/2+k[2]*s,(height-v.size[1]*s)/2+k[3]*s);
+  gl.uniform2f(U("clip"),.075*data.unit,v.cut);gl.uniform3fv(U("eye"),c.eye);
+  gl.uniformMatrix3fv(U("R"),false,[0,1,2].flatMap(i=>[c.right[i],c.down[i],f[i]]));
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n);
+  if(gl.getError()!==gl.NO_ERROR)throw Error("浏览器图形资源不足，请查看完整渲染。");
+ };
+}
+function mode(enable,pair=false){
+ compare=pair;live=enable;
+ if(compare && labels[view.name])$("view").selectedIndex=data.views.findIndex(v=>v.name.startsWith("cam"));
+ $("compare").hidden=!compare;$("pair").classList.toggle("active",compare);
+ if(live&&!render){try{render=setup()}catch(e){live=false;$("error").hidden=false;$("error").textContent=e.message}}
+ $("still").classList.toggle("active",!live&&!compare);$("orbit").classList.toggle("active",live);
+ canvas.hidden=!live;$("image").hidden=live||compare;select();
+}
+canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onpointermove=e=>{
+ if(!drag||!e.buttons)return;
+ const dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag=[e.clientX,e.clientY];const c=cam;
+ if(e.shiftKey||e.buttons===2){
+  c.eye=plus(c.eye,times(plus(times(c.right,dx),times(c.down,dy)),-c.distance/canvas.clientHeight));
+ }else{
+  const room=!!labels[view.name];
+  const anchor=room?plus(c.eye,times(c.front,c.distance)):c.eye;
+  const yaw=Math.atan2(c.front[1],c.front[0])+dx*.005;
+  const pitch=Math.max(-1.5698,Math.min(1.5698,Math.asin(c.front[2])+dy*.005));
+  c.front=[Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)];
+  c.right=unit(cross(c.front,[0,0,1]));c.down=cross(c.front,c.right);
+  if(room)c.eye=plus(anchor,times(c.front,-c.distance));
+ }
+ schedule();
+};
+canvas.oncontextmenu=e=>e.preventDefault();
+canvas.onwheel=e=>{e.preventDefault();const c=cam;const d=Math.max(.14*data.unit,Math.min(30*data.unit,c.distance*Math.exp(.001*e.deltaY)));c.eye=plus(c.eye,times(c.front,c.distance-d));c.distance=d;schedule()};
+$("pair").onclick=()=>mode(false,true);$("still").onclick=()=>mode(false);$("orbit").onclick=()=>mode(true);
+$("view").onchange=select;$("reset").onclick=select;
+function step(d){let i=+$("view").value;do{i=(i+d+data.views.length)%data.views.length}while(compare&&labels[data.views[i].name]);$("view").selectedIndex=i;select()}
+$("back").onclick=()=>step(-1);$("next").onclick=()=>step(1);
+onkeydown=e=>{if(e.target===$("view"))return;if(e.key==="ArrowRight")step(1);if(e.key==="ArrowLeft")step(-1)};
+onresize=schedule;select();
+</script><script type="application/octet-stream" id="binary">SPLAT_BASE64</script></html>

@@ -53,7 +53,7 @@
       if (!response.ok) throw new Error(data.error);
       if (operation === "copy") {
         window.dispatchEvent(new CustomEvent("mapping-open-batch", {detail: data.id}));
-        $("review-title").scrollIntoView({block: "start"});
+        desk.setMode("library");
         status.textContent = "已在封存地图中打开底盘图";
       } else {
         $("catalog-refresh").click();
@@ -138,7 +138,7 @@
   }
 
   async function read() {
-    if (document.hidden || (!diagnostics.open && !pageVisible)) {
+    if (document.hidden || (!diagnostics.open && !pageVisible && desk.useRun())) {
       timer = setTimeout(read, 1000);
       return;
     }
@@ -151,7 +151,7 @@
     window.dispatchEvent(new CustomEvent("mapping-overlays", {detail: {telemetry,
       chassis: {...map, online: chassis?.online, move: chassis?.status?.move_status}}}));
     clearTimeout(timer);
-    timer = setTimeout(read, 1000);
+    timer = setTimeout(read, document.body.dataset.mode==="localize" ? 350 : 650);
   }
   new IntersectionObserver(([entry]) => { pageVisible = entry.isIntersecting; }).observe($("review-map"));
   read();

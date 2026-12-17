@@ -1,0 +1,130 @@
+{
+  "video_id": "demo",
+  "scene_graph_version": 1,
+  "coordinate_frame_id": "offline-reception",
+  "objects": {
+    "26": {
+      "ann_id": 26,
+      "category": "Glass coffee table",
+      "display_name_zh": "玻璃茶几",
+      "semantic_name": "玻璃茶几",
+      "semantic_status": "complete",
+      "geometry": {
+        "center_world": [
+          1.253,
+          2.36,
+          0.285
+        ],
+        "aabb_half_sizes_world": [
+          0.56,
+          0.597,
+          0.248
+        ]
+      }
+    },
+    "32": {
+      "ann_id": 32,
+      "category": "Black flight case",
+      "display_name_zh": "黑色航空箱",
+      "semantic_name": "黑色航空箱",
+      "semantic_status": "complete",
+      "geometry": {
+        "center_world": [
+          3.343,
+          3.673,
+          0.669
+        ],
+        "aabb_half_sizes_world": [
+          0.563,
+          0.488,
+          0.557
+        ]
+      }
+    },
+    "33": {
+      "ann_id": 33,
+      "category": "Leather armchair",
+      "display_name_zh": "皮质扶手椅",
+      "semantic_name": "皮质扶手椅",
+      "semantic_status": "complete",
+      "geometry": {
+        "center_world": [
+          3.186,
+          1.039,
+          0.482
+        ],
+        "aabb_half_sizes_world": [
+          0.664,
+          0.695,
+          0.431
+        ]
+      }
+    },
+    "34": {
+      "ann_id": 34,
+      "category": "Leather armchair",
+      "display_name_zh": "皮质扶手椅",
+      "semantic_name": "皮质扶手椅",
+      "semantic_status": "complete",
+      "geometry": {
+        "center_world": [
+          3.771,
+          1.951,
+          0.518
+        ],
+        "aabb_half_sizes_world": [
+          0.662,
+          0.638,
+          0.441
+        ]
+      }
+    },
+    "882": {
+      "ann_id": 882,
+      "category": "whiteboard",
+      "display_name_zh": "靠在支架前的小白板",
+      "semantic_name": "靠在支架前的小白板",
+      "semantic_status": "complete",
+      "geometry": {
+        "center_world": [
+          2.355,
+          4.613,
+          0.524
+        ],
+        "aabb_half_sizes_world": [
+          0.486,
+          0.328,
+          0.363
+        ]
+      }
+    },
+    "65": {
+      "ann_id": 65,
+      "category": "Wooden storage cabinet",
+      "display_name_zh": "木质储物柜",
+      "semantic_name": "木质储物柜",
+      "semantic_status": "complete",
+      "geometry": {
+        "center_world": [
+          4.201,
+          2.827,
+          0.671
+        ],
+        "aabb_half_sizes_world": [
+          0.367,
+          0.309,
+          0.475
+        ]
+      }
+    }
+  },
+  "doorways": {},
+  "relationships": {
+    "functional": [],
+    "positional": [],
+    "structural": []
+  },
+  "stats": {
+    "num_objects": 6
+  }
+}

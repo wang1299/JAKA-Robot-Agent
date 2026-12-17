@@ -47,6 +47,7 @@ class MapNavigation:
         self.driver = driver
         self.lock = threading.RLock()
         self.localized = None
+        self.localization = None
         self.goal = None
         self._map_status = (0., {})
 
@@ -96,6 +97,7 @@ class MapNavigation:
         result = self.archive.describe(batch)
         result["publication"] = self._publication(batch)
         result["localized"] = bool(self._localized_for(batch, result["revision"], result["publication"]))
+        result["localization"] = self.localization if result["localized"] else None
         goal = self.goal
         result["navigation"] = ({"status": "issued", "target": goal["target"],
                                  "previous_status": goal["previous_status"]}
@@ -117,10 +119,21 @@ class MapNavigation:
                 topic = message["topic"]
                 kind = {"/initialpose": "geometry_msgs/PoseWithCovarianceStamped", "/soft_stop": "std_msgs/Bool"}[topic]
                 ws.send(json.dumps({"op": "advertise", "topic": topic, "type": kind}))
-                time.sleep(.20)
+                if topic == "/initialpose":
+                    # A connected rosbridge socket alone is not a localization subscriber.
+                    ws.send(json.dumps({"op":"call_service","id":"check_initialpose",
+                                        "service":"/rosapi/subscribers","args":{"topic":topic}}))
+                    answer=json.loads(ws.recv())
+                    listeners=(answer.get("values") or {}).get("subscribers") or []
+                    if (answer.get("id")!="check_initialpose" or not answer.get("result")
+                            or not any("amcl" in name or "localization" in name for name in listeners)):
+                        raise RuntimeError("未确认底盘定位节点订阅，未发送校正")
+                    time.sleep(.45)
+                else:
+                    time.sleep(.20)
             ws.send(json.dumps(message))
             if expected_id is None:
-                time.sleep(.25)
+                time.sleep(.5 if message.get("topic")=="/initialpose" else .25)
                 return
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
@@ -206,10 +219,9 @@ class MapNavigation:
                 time.sleep(.3)
             raise RuntimeError("未收到当前地图和楼层的切换确认")
 
-    def copy_current(self):
-        """Archive the controller's current raster with its verified coordinate frame."""
-        with self.lock, self.archive.lock:
-            self._sealed_only()
+    def snapshot(self):
+        """Return a verified read-only map, without creating an archive or changing the controller."""
+        with self.lock:
             current = self.driver.query("/api/map/get_current_map", timeout=2) or {}
             name, floor, info = current.get("map_name"), current.get("floor"), current.get("info") or {}
             if (not isinstance(name, str) or name in ("", ".", "..") or any(ch in name for ch in "/\\")
@@ -219,7 +231,8 @@ class MapNavigation:
                         "resolution": float(info["resolution"]),
                         "origin": [float(info["origin_x"]), float(info["origin_y"])],
                         "frame": "slam_map", "image": "map.png", "metadata": "map.yaml"}
-            if not (1 <= geometry["width"] * geometry["height"] <= 40_000_000
+            if not (geometry["width"] > 0 and geometry["height"] > 0
+                    and 1 <= geometry["width"] * geometry["height"] <= 40_000_000
                     and 0 < geometry["resolution"] <= 1 and all(map(math.isfinite, geometry["origin"]))):
                 raise ValueError("底盘地图的坐标参数无效")
             request = Request(f"{self.driver.base}/maps/{quote(name, safe='')}/{floor}/map.png")
@@ -235,6 +248,13 @@ class MapNavigation:
             if not self._same_map(self.driver.query("/api/map/get_current_map", timeout=2) or {}, publication, geometry):
                 raise RuntimeError("读图期间底盘地图已切换，请重试")
             publication["revision"] = sha256(image).hexdigest()
+            return publication, geometry, image
+
+    def copy_current(self):
+        """Archive the controller's current raster with its verified coordinate frame."""
+        with self.lock, self.archive.lock:
+            self._sealed_only()
+            publication, geometry, image = self.snapshot()
             batch = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3)
             root = self.archive.root
             root.mkdir(parents=True, exist_ok=True)
@@ -375,20 +395,56 @@ class MapNavigation:
                                          "orientation": {"x": 0, "y": 0, "z": math.sin(yaw/2),
                                                          "w": math.cos(yaw/2)}},
                                 "covariance": covariance}}
-            self.localized = None
-            self.ros_message({"op": "publish", "topic": "/initialpose", "msg": message})
-            for _ in range(10):
-                time.sleep(.3)
-                result = self.driver.robot_status().get("current_pose") or {}
+            def error(reading):
+                p = reading.get("current_pose") or {}
                 try:
-                    same_position = math.hypot(float(result["x"])-x, float(result["y"])-y) < .65
-                    same_yaw = abs(math.remainder(float(result["theta"])-yaw, math.tau)) < .55
+                    values = [float(p[key]) for key in ("x","y","theta")]
                 except (KeyError, TypeError, ValueError):
+                    return None
+                if not all(map(math.isfinite,values)):
+                    return None
+                return math.hypot(values[0]-x, values[1]-y), abs(math.degrees(math.remainder(values[2]-yaw,math.tau)))
+
+            self.localized = self.localization = None
+            before = error(status)
+            if before is None:
+                raise RuntimeError("无法读取校正前位姿，未发送校正")
+            # Require improvement for small corrections too. A single normalized
+            # limit permits a few cm of lateral noise when correcting only yaw.
+            initial = max(before[0] / .20, before[1] / 10.)
+            limit = min(1., max(.10, .60 * initial))
+            self.ros_message({"op": "publish", "topic": "/initialpose", "msg": message})
+            consecutive, last = 0, None
+            for _ in range(24):
+                time.sleep(.3)
+                try:
+                    reading = self.require_idle() if consecutive == 2 else self.driver.robot_status()
+                except (RuntimeError,OSError):
+                    if consecutive == 2:
+                        raise
+                    consecutive = 0
                     continue
-                if same_position and same_yaw:
+                if (str(reading.get("current_floor"))!=str(published["floor"])
+                        or reading.get("running_status") not in IDLE or reading.get("move_status") not in STOPPED_MOVES):
+                    raise RuntimeError("校正期间底盘状态或楼层有变化，无法确认定位")
+                last = error(reading)
+                if not last:
+                    consecutive = 0
+                    continue
+                distance, angle = last
+                # A small requested change must not pass just because the *old* pose
+                # was already inside the outer tolerance.
+                near = max(distance / .20, angle / 10.) <= limit
+                consecutive = consecutive+1 if near else 0
+                if consecutive >= 3:
+                    self._map_and_pose(batch,settings)
                     self.localized = (batch, published["revision"], published["map_name"], published["floor"])
+                    self.localization = {"message": "原位姿已在目标附近，回读一致" if before[0]<=.02 and before[1]<=1 else "底盘连续三次回读一致",
+                                         "distance": distance, "angle_deg": angle, "actual": reading["current_pose"]}
                     return self.details(batch)
-            raise RuntimeError("底盘返回的位姿与选点不一致，请重新校正")
+            if last is None:
+                raise RuntimeError("校正已发送，未获得有效位姿回读，请检查底盘定位")
+            raise RuntimeError(f"未确认校正生效，底盘位置相差 {last[0]:.2f} m、朝向相差 {last[1]:.1f}°。请核对激光点和墙线")
 
     def navigate(self, batch, settings):
         with self.lock:

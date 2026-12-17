@@ -38,7 +38,7 @@ def load_config(path=None):
     except (OSError, ValueError) as exc:
         config = {'_configuration_error': '地图更新配置不可用：'+str(exc)}
     contract = json.loads((root/'mapping_data_contract.json').read_text(encoding='utf-8'))
-    config.setdefault('camera_serial', contract['camera']['project_head_camera_serial'])
+    config.setdefault('camera_serial', os.getenv('JAKA_HEAD_CAM_SN', contract['camera']['project_head_camera_serial']).strip())
     config.setdefault('calibration_profile_id', contract['calibration']['profile_id'])
     config.setdefault('effective_intrinsics_k', contract['calibration']['effective_intrinsics_k'])
     config.setdefault('t_camera_to_body', contract['calibration']['t_camera_to_body'])

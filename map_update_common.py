@@ -52,7 +52,8 @@ def validate_intrinsics(k):
 def validate_camera_geometry(data):
     """Validate a known camera/profile, not just self-asserted calibration flags."""
     profile = CAPTURE_CALIBRATIONS.get(data.get('calibration_profile_id'))
-    if profile is None or data.get('camera_serial') != 'AY8V74300DG':
+    serial = os.getenv("JAKA_HEAD_CAM_SN", "").strip()
+    if not serial or profile is None or data.get('camera_serial') != serial:
         raise ValueError('camera identity/calibration profile mismatch')
     k = validate_intrinsics(data.get('effective_intrinsics_k'))
     if any(abs(a-b) > .01 for row, expected in zip(k, profile['k']) for a,b in zip(row,expected)):

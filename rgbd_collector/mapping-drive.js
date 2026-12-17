@@ -2,7 +2,7 @@
 
 (() => {
   const keys = [...document.querySelectorAll("[data-direction]")];
-  const directions = {w:"w", a:"a", s:"s", d:"d", ArrowUp:"w", ArrowLeft:"a", ArrowDown:"s", ArrowRight:"d"};
+  const directions = {w:"w", a:"a", s:"s", d:"d", i:"w", j:"a", k:"s", l:"d", ArrowUp:"w", ArrowLeft:"a", ArrowDown:"s", ArrowRight:"d"};
   const pressed = new Set();
   let chassis = {};
   let lease = "";
@@ -18,7 +18,7 @@
   let working = false;
   let statusMessage = "";
   let failed = false;
-  const normal = "按住 W/A/S/D 移动，可同时前进和转向。";
+  const normal = "按住 WASD 或 IJKL，可组合转向，松键停车。";
   const stopLink = "/api/mapping/drive/stop";
 
   function display() {

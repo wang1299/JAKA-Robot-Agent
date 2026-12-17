@@ -6,6 +6,9 @@ import json
 import math
 from pathlib import Path
 import re
+import os
+import secrets
+import time
 import tempfile
 import threading
 from zipfile import ZIP_STORED, ZipFile
@@ -56,6 +59,58 @@ class MapArchive:
             raise ValueError("该批次没有可用的封存地图")
         return data
 
+    def title(self, name):
+        source = self.folder(name) / "display_name.txt"
+        return source.read_text(encoding="utf-8") if source.is_file() else ""
+
+    def library(self, name, operation, settings):
+        """Local working copies never inherit hardware bindings or controller state."""
+        with self.lock:
+            grid, revision, image = self.snapshot(name)
+            if settings.get("revision") != revision:
+                raise ValueError("此地图已修改，请重新读取")
+            if operation == "rename":
+                title = settings.get("title")
+                if not isinstance(title, str) or not title.isprintable() or len(title.strip()) > 32:
+                    raise ValueError("请使用不超过 32 个字符的名称")
+                atomic_write(self.folder(name) / "display_name.txt", title.strip().encode("utf-8"))
+                return name
+            if operation != "duplicate":
+                raise ValueError("未知地图操作")
+            new = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3)
+            with tempfile.TemporaryDirectory(dir=self.root) as staging:
+                folder = Path(staging) / new
+                folder.mkdir()
+                for path, data in self.package_files(name, grid, image).items():
+                    (folder / path).write_bytes(data)
+                (folder / "display_name.txt").write_text((self.title(name) or name)[:28] + " 副本", encoding="utf-8")
+                info = {"id": new, "status": "sealed", "finished": time.time(), "occupancy_grid": grid,
+                        "raster_source": "duplicate", "source_batch": name, "source_revision": revision}
+                (folder / "manifest.json").write_text(json.dumps(info), encoding="utf-8")
+                os.rename(folder, self.folder(new))
+            return new
+
+    def package_files(self, name, grid, image):
+        path = self.folder(name) / "annotations.json"
+        rows = json.loads(path.read_bytes()) if path.exists() else []
+        for row in rows:
+            row.pop("native", None)
+        x, y = grid["origin"]
+        metadata = (f"image: map.png\nresolution: {grid['resolution']}\norigin: [{x}, {y}, 0.0]\n"
+                    "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n")
+        return {"map.png": image, "map.yaml": metadata.encode(),
+                "annotations.json": json.dumps(rows, ensure_ascii=False).encode()}
+
+    def package(self, name):
+        with self.lock, BytesIO() as stream:
+            grid, revision, image = self.snapshot(name)
+            with ZipFile(stream, "w", ZIP_STORED) as archive:
+                for path, data in self.package_files(name, grid, image).items():
+                    archive.writestr(path, data)
+                archive.writestr("map_info.json", json.dumps(dict(batch=name, title=self.title(name),
+                                                                   revision=revision, grid=grid), ensure_ascii=False))
+            return stream.getvalue()
+
     def list(self):
         rows = []
         if self.root.is_dir():
@@ -66,7 +121,7 @@ class MapArchive:
                     info = self.manifest(path.name)
                 except (ValueError, OSError):
                     continue
-                rows.append({"id": path.name, "continued_from": info.get("continued_from"),
+                rows.append({"id": path.name, "title": self.title(path.name), "continued_from": info.get("continued_from"),
                              "checkpoint_from": info.get("checkpoint_from"),
                              "imported_from_chassis": info.get("imported_from_chassis", False),
                              "raster_source": info.get("raster_source"),
@@ -137,7 +192,7 @@ class MapArchive:
                             last_pose = json.loads(line)["slam_pose"]
             undo, redo = self.stacks(directory, contents=False)
             manifest = self.manifest(name)
-            return {"id": name, "grid": geometry, "revision": revision,
+            return {"id": name, "title": self.title(name), "grid": geometry, "revision": revision,
                     "edited": raw != (directory / "map.png").read_bytes(),
                     "undo": bool(undo), "redo": bool(redo),
                     "can_resume": not (manifest.get("imported_from_chassis") or manifest.get("raster_source")),
@@ -164,6 +219,11 @@ class MapArchive:
                     raise ValueError("没有可重做的编辑")
                 target = redo.pop()
                 undo.append(raw)
+            elif mode == "clean":
+                from map_finish import repair
+                target = repair(raw, grid["resolution"])
+                undo.append(raw)
+                redo.clear()
             elif mode == "original":
                 target = (folder / "map.png").read_bytes()
                 undo.append(raw)

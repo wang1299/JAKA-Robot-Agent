@@ -5,6 +5,7 @@ StartLimitIntervalSec=0
 [Service]
 WorkingDirectory=%h/.local/share/jaka-mapping-workbench/current
 Environment=PYTHONPATH=/home/pi/jaka-robot
+EnvironmentFile=%h/.config/jaka-mapping-workbench/runtime.env
 ExecStart=/home/pi/jaka/bin/python -u rgbd_collector/camera_relay.py --port 8184 --data %h/jaka-workbench-rgbd
 Restart=on-failure
 RestartSec=4

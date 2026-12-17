@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'">
+  <title>接待区 · 物体证据回放 | JAKA Robot Agent</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="observations.js" defer></script>
+  <script src="scan.js" defer></script>
+  <script src="replay.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap">
+    <div class="brand"><svg viewBox="0 0 42 42" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 38 12 21 21 4 12Z M4 20 21 29 38 20 M4 28 21 37 38 28"/><circle cx="21" cy="12" r="2.2" fill="currentColor"/></svg>JAKA <span>Robot Agent</span></div>
+    <div class="mode">离线样例 <b>·</b> 无设备连接</div>
+  </div></header>
+  <main class="wrap">
+    <div class="headline">
+      <div><div class="eyebrow">RECEPTION &nbsp; / &nbsp; SCENE 01</div><h1>接待区的物体在哪里？</h1></div>
+      <p>选择物体，查看它在不同视角中的位置。<br>拖动局部点云，可以从另一面观察现场。</p>
+    </div>
+    <nav id="picks" aria-label="选择地图物体"></nav>
+    <section class="pair">
+      <article>
+        <div class="bar"><h2>第一视角</h2><span id="counter"></span></div>
+        <div class="camera">
+          <img id="rgb" alt="机器人在接待区拍摄的彩色图">
+          <div id="boxes"></div>
+          <div class="badge" id="frame"></div>
+        </div>
+        <div class="strip"><div id="film" role="group" aria-label="切换原图"></div><button id="toggle" aria-pressed="true">隐藏标注</button></div>
+      </article>
+      <article>
+        <div class="bar"><h2>局部点云</h2><button id="reset">复位视角 ↺</button></div>
+        <div id="space"><canvas id="cloud" aria-label="接待区局部点云，用方向键旋转" tabindex="0"></canvas><span id="point"></span><div id="label"></div><small id="count"></small></div>
+        <div class="coordinates"><span>物体中心 · 米</span><div id="xyz"></div></div>
+      </article>
+    </section>
+    <section class="reading" aria-live="polite"><div><div class="eyebrow">SPATIAL QUERY</div><h2 id="title"></h2></div><div id="analysis"></div></section>
+    <footer>数据取自同一批次的 3 张历史原图，保留 6 个物体的观测框。坐标原点已平移。距离按物体中心的水平投影计算，不能作为导航距离。</footer>
+    <noscript>请启用 JavaScript 来回放样例。</noscript>
+  </main>
+</body>
+</html>

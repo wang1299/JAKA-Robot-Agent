@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>室内外漫游 · JAKA 建图工作台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e5e9e7;color:#18353e;font:14px/1.45 "Segoe UI","Microsoft YaHei",sans-serif;user-select:none;overflow:hidden;--teal:#007d72}
+button{font:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 12px;background:none;color:inherit;border:none;border-radius:8px;white-space:nowrap;touch-action:none}
+button:hover{background:#edf4f3}button:focus-visible{outline:3px solid #0ac5b5}
+[hidden]{display:none!important}svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+header{height:60px;background:white;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid #d6dfdf;gap:8px}
+.brand,.actions,.tabs,.row{display:flex;align-items:center;gap:6px}.brand{font-size:16px;font-weight:600;gap:10px}.brand b{letter-spacing:.055em;font:900 21px Arial;letter-spacing:1px}.brand svg{background:#e4f4ef;color:var(--teal);border-radius:10px;padding:6px;width:36px;height:36px}.brand span{border-left:1px solid #cedbd9;padding-left:12px}
+.tabs{position:absolute;left:50%;transform:translateX(-50%);padding:4px;background:#edf3f3;border-radius:11px}
+.tabs button{padding:7px 20px;font-weight:600}.tabs [aria-pressed=true],#photo[aria-pressed=true]{background:white;color:var(--teal);box-shadow:0 1px 5px #1635312b}
+main{position:relative;isolation:isolate;height:calc(100dvh - 60px);overflow:hidden}
+#scene,#still,#steps,.shade{position:absolute;inset:0;width:100%;height:100%}#scene{cursor:grab;touch-action:none}#scene:active{cursor:grabbing}
+#still{object-fit:contain;background:#1d272a}#steps,.shade{pointer-events:none}
+.shade{background:linear-gradient(0deg,#07161982,transparent min(29%,230px)),linear-gradient(#08131742,transparent 17%)}
+.glass{background:rgba(255,255,255,.94);box-shadow:0 3px 22px #0a262831;border:1px solid #ffffff9c;backdrop-filter:blur(13px);border-radius:14px}
+#status{position:absolute;top:20px;left:22px;padding:10px 15px;font-weight:600;display:flex;align-items:center;gap:10px;border-radius:11px}
+#status small{font-size:12px;color:#52696e;font-weight:400;padding-left:10px;border-left:1px solid #bfcecc}
+#status i{background:#00a587;width:8px;height:8px;border-radius:50%}
+#load{position:absolute;bottom:0;left:5%;width:90%;height:2px;background:#0c9c87;transform-origin:left center}
+#tip{position:absolute;top:20px;right:22px;border-radius:10px;max-width:58%;font-size:13px;padding:10px 14px;color:white;background:#14282ed9;pointer-events:none;line-height:1.6}
+#map{position:absolute;left:22px;bottom:22px;overflow:hidden}
+#map .row{justify-content:space-between;padding:5px 8px 5px 13px;font-size:13px;font-weight:600}
+#map button{padding:4px}#map svg{width:16px;height:16px}#plan{display:block;width:190px;height:145px;cursor:crosshair}
+#map.big{z-index:5;left:50%;bottom:50%;transform:translate(-50%,50%);box-shadow:0 0 0 100vmax #0f21266b}
+#map.big #plan{width:min(700px,94vw);height:min(67dvh,755px)}
+#spots{display:flex;gap:8px;padding:9px;position:absolute;bottom:22px;left:50%;transform:translateX(-50%);max-width:calc(100% - 470px);overflow:auto;scrollbar-width:none;background:#14272caa;backdrop-filter:blur(14px);border-radius:16px}
+#spots button{position:relative;width:104px;flex-shrink:0;height:72px;padding:0;overflow:hidden;border:2px solid transparent;color:white;border-radius:10px;box-shadow:inset 0 0 0 1px #ffffff21}
+#spots button:hover{border-color:#fff}#spots button.on{border-color:#60ffe2}
+#spots img{height:100%;width:100%;object-fit:cover}
+#spots span{position:absolute;inset:auto 0 0;padding:12px 2px 5px;background:linear-gradient(transparent,#08131bd6);font-size:13px;font-weight:600}
+#pad{position:absolute;bottom:22px;right:25px;display:grid;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(3,46px);padding:7px;border-radius:50%;gap:0}
+#pad button{border-radius:50%;padding:10px}#pad svg{width:25px;height:25px}
+#pad button.down{background:var(--teal);color:white}#pad [data-key=w]{grid-area:1/2}#pad [data-key=s]{grid-area:3/2}#pad [data-key=a]{grid-area:2/1}#pad [data-key=d]{grid-area:2/3}
+#heading{grid-area:2/2;border-radius:50%;background:#d7efeb;color:#008172;width:38px;height:38px;margin:auto;padding:7px;fill:currentColor;stroke:none}
+.step{pointer-events:auto;border:2px solid white;border-radius:50%;padding:0;width:48px;height:25px;position:absolute;transform:translate(-50%,-50%);background:#ffffff50;box-shadow:0 0 0 4px #054d493b,0 3px 9px #1632367a}
+.step:hover{background:#0dd3bbad}
+#guide{position:absolute;bottom:126px;left:50%;transform:translateX(-50%);font-size:13px;color:white;background:#112833ab;padding:6px 14px;border-radius:22px;white-space:nowrap;pointer-events:none}
+#compare{position:absolute;left:50%;bottom:25%;transform:translateX(-50%);padding:5px;font-size:13px;display:flex;align-items:center;gap:8px}
+@media(max-width:960px){.brand span,.actions span,#guide{display:none}#spots button{width:85px;height:60px}#spots{max-width:calc(100% - 375px)}#plan{width:134px;height:116px}#pad{grid-template-columns:repeat(3,38px);grid-template-rows:repeat(3,38px)}#pad button{padding:7px}#status{left:10px;top:10px}#tip{top:66px;right:10px}}
+@media(max-width:690px){header{height:51px;padding:0 6px}main{height:calc(100dvh - 51px)}.brand b{display:none}.tabs{left:49px;transform:none;gap:1px}.tabs button{font-size:13px;padding:6px}.actions{gap:1px}.actions button{padding:7px}#spots{bottom:9px;max-width:96vw}#map,#pad{bottom:101px}#map{left:10px}#pad{right:10px}#plan{width:112px;height:83px}#tip{max-width:90%}#status{font-size:12px}#compare{bottom:40%}}
+@media(max-height:490px){#spots,#guide{display:none}#pad,#map{bottom:8px}#plan{height:80px}}
+#enhance[aria-pressed=true]{background:#e1f5ef;color:#006d62}
+@media(max-width:410px){.brand{display:none}.tabs{left:6px}.actions{margin-left:auto}}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><svg viewBox="0 0 24 24"><path d="M12 2 2 7.5 12 13 22 7.5Z M2 12l10 5.5L22 12M2 16.5 12 22l10-5.5"/></svg><b>JAKA</b><span>空间漫游</span></div>
+ <div class="tabs"><button id="hall">室外走廊</button><button id="room">室内工作室</button></div>
+ <div class="actions">
+  <button id="enhance" title="用实测深度和照片增强近景，关闭后显示纯高斯" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="m11 4 2.5 6L20 13l-6.5 2.5L11 22l-2.5-6.5L2 13l6.5-3zM20 2v5m-2.5-2.5h5"/></svg><span>实景增强</span></button>
+  <button id="photo" title="查看当前视角附近的拍摄原图"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg><span>拍摄原图</span></button>
+  <button id="reset" title="回到最近的拍摄视角"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg><span>复位</span></button>
+  <button id="full" title="切换全屏"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+ </div>
+</header>
+<main>
+ <canvas id="scene"></canvas><div id="steps"></div>
+ <img id="still" hidden alt="实际拍摄的彩色图像"><div class="shade"></div>
+ <div id="status" class="glass"><i></i><span id="title"></span><small id="detail"></small><div id="load"></div></div>
+ <div id="tip" role="status" hidden></div>
+ <div id="guide">拖动环视　 W / S 前后　 A / D 转向　 Q / E 平移　 滚轮变焦</div>
+ <div id="compare" class="glass" hidden><button id="prev">‹ 上一帧</button><span id="frame"></span><button id="next">下一帧 ›</button><button id="back">返回漫游</button></div>
+ <div id="spots" aria-label="快速切换位置"></div>
+ <div id="map" class="glass">
+  <div class="row"><span id="mapTitle">平面图</span><button id="expand" title="展开或收起平面图"><svg viewBox="0 0 24 24"><path d="M9 3H3v6m12 12h6v-6M3 3l7 7m4 4 7 7"/></svg></button></div>
+  <canvas id="plan" title="点击采集点切换位置"></canvas>
+ </div>
+ <div id="pad" class="glass">
+  <button data-key="w" title="前进 W"><svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg></button>
+  <button data-key="s" title="后退 S"><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></button>
+  <button data-key="a" title="左转 A"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+  <button data-key="d" title="右转 D"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+  <svg id="heading" viewBox="0 0 24 24"><path d="M12 1 3 22l9-4 9 4Z"/></svg>
+ </div>
+</main>
+<script>
+const data=/*TOUR_META*/;
+/*TOUR_SOURCE*/
+</script>
+</body>
+</html>

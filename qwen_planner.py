@@ -873,7 +873,7 @@ class JakaTCPDriver(NavDriver):
         return "timeout"
 
     def capture(self, path):
-        raise NotImplementedError("capture 走上位机相机(192.168.10.90), 非底盘 API —— 注入相机客户端")
+        raise NotImplementedError("capture 需要注入上位机相机客户端")
 
 
 class CameraBackedDriver(JakaTCPDriver):

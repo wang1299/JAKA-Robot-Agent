@@ -1,18 +1,91 @@
 # JAKA Robot Agent
 
-2026 年 12 月 11 日的树莓派端源码快照，包含 JAKA Vision 聊天与任务规划、机器人导航、参考图寻物、拟物体地图，以及独立的 SLAM 建图和 RGB-D 采集工作台。
+**让移动机器人按自然语言指令去现场找物、巡逻、带路，并把判断依据带回来。**
 
-| 功能 | 入口 |
+用户上传一张物品照片，系统从地图中选出值得查看的位置。用户确认路线后，机器人沿途抓拍，到点再核验。回看任务时，可以从地图上的物体追到原图、检测框和拍摄位置。
+
+[下载离线演示](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)　·　[功能与实现](docs/FEATURES.md)　·　[实机操作](docs/OPERATIONS.md)　·　[部署指南](docs/STARTUP.md)　·　[三维重建](docs/INFINISPLAT_V3.md)
+
+[![接待区实拍，左侧是航空箱的观测框，右侧是同一物体在局部点云中的位置](docs/media/replay.png)](demo/)
+
+## 先看一个能复现的例子
+
+解压演示包，双击 **`index.html`**。如果已克隆仓库，直接打开 [demo/index.html](demo/index.html)。演示完全在本机运行，无需 Python、GPU 或机器人。
+
+1. 选中 **黑色航空箱**，切换下方三张照片。相机视角改变，点云里标记的仍是同一个物体。
+2. 在 14 号原图上分别点两把 **皮质扶手椅**。两者标签相同，实例编号、三维位置和可回看的照片都不同。
+3. 拖动点云，比较航空箱和木质储物柜。按地图中心点计算，两者水平间距约 **1.20 米**。原图可以用来核对它们的相对位置。
+
+演示使用 3 张历史实拍、12 个观测框和局部点云。这里重放已有结果。在线推理与底盘控制由实机系统提供。
+
+## 两个操作入口
+
+| 入口 | 可以完成的工作 | 核心代码 |
+| --- | --- | --- |
+| **JAKA Vision** | 文字、语音和参考图交互，地图问答，五类任务，任务确认与停止，照片核验，历史回放，增量地图审核 | [任务执行](robot_web.py) · [技能定义](robot_skills.py) |
+| **建图工作台** | 底盘遥控、激光 SLAM、RGB-D 同步采集、续扫修图、地图切换、校正导航、物体检索、点云与漫游 | [工作台](rgbd_collector/mapping.html) · [采集服务](rgbd_collector/jaka_step.py) |
+
+| 按路线执行任务 | 核对新物体的多帧证据 |
 | --- | --- |
-| Agent 网页 | `robot_web.py` |
-| 独立建图工作台 | `rgbd_collector/jaka_step.py` |
-| RGB-D 相机中继 | `rgbd_collector/camera_relay.py` |
-| 模型服务转发 | `tunnel.sh` |
+| [![导航任务卡与机器人地图](docs/media/navigation.png)](docs/media/navigation.png) | [![三帧观测与候选物体审核](docs/media/review.png)](docs/media/review.png) |
+| **查看相机轨迹、彩色图和深度图** | **查看融合点云和物体框** |
+| [![采集位置与历史 RGB-D](docs/media/rgbd.png)](docs/media/rgbd.png) | [![独立的 17 组数据重建样例](docs/media/fusion.png)](docs/media/fusion.png) |
 
-## 启动和操作
+以上为不同批次的系统测试截图。点击图片可看原图。[查看完整功能清单与更多案例 →](docs/FEATURES.md)
 
-- 确认两路模型和 SSH 转发后，在树莓派前台运行 Agent。另一台电脑也可以按同一流程接入。[Agent 启动流程](docs/STARTUP.md)
-- 连接机器人无线网络后可访问 9002 端口的建图工作台。自动抓拍默认间隔 1 秒。[独立建图工作台](docs/OPERATIONS.md#11-独立建图工作台)
-- 单卡服务器同时提供 MiniCPM、Qwen 和 BoxFusion 增量建图。拟物体地图更新使用 982 基线队列。[服务器部署](docs/SERVER_DEPLOYMENT.md)
+## 系统如何工作
 
-[快照清单](SOURCE-SNAPSHOT.json) 记录了导出的源码及发布时的调整。项目来源为 [Zhu-Yakun/JAKA-Robot](https://github.com/Zhu-Yakun/JAKA-Robot)。
+```mermaid
+flowchart LR
+  U["用户指令与参考图"] --> A["JAKA Vision<br/>Qwen 规划 · MiniCPM 观察"]
+  M["已发布的拟物体地图"] --> A
+  A --> C{"任务卡确认"}
+  C -->|确认后| R["树莓派<br/>导航 · 拍摄 · 核验"]
+  R --> E["任务记录与照片证据"]
+  W["工作台遥控扫图"] --> S["激光匹配与回环优化"]
+  S --> D["封存 RGB-D 与位姿"]
+  R -->|按需采集| D
+  D --> B["BoxFusion 局部建图"]
+  B -->|Agent 增量审核| M
+  B -->|工作台批次| V["物体检索与历史原图"]
+  D -->|已配准批次| G["单卡 GPU<br/>SAHI 切片重搜"]
+  G --> V
+  D --> P["彩色点云与三维漫游"]
+```
+
+**设备分工**　树莓派就近处理相机、底盘状态、遥控时限和任务记录。单卡服务器运行视觉模型、规划模型与按需检索。BoxFusion 和三维重建使用单独的计算环境，按批次运行。
+
+**两条地图更新路径**　工作台封存后可按配置触发独立批次重建。Agent 的正式物体图采用手动上传、逐项审核、版本校验和确认合并。底盘用于导航的占据栅格另行启用和校正。
+
+## 三个值得展开的工程问题
+
+| 问题 | 实现与取舍 |
+| --- | --- |
+| 如何防止一句含糊指令让机器人直接移动？ | 规划器只能引用当前地图中的目标。存在歧义就澄清，移动前检查任务卡、地图和底盘状态。执行器单独管理取消、会话占用和遥控超时。[执行流程](docs/FEATURES.md#任务与控制) |
+| 地图中没有小物品怎么办？ | 在线寻物按可放置物品的地点规划现场核验。历史检索对同批原图做整图和切片检测，合并重复框，再用深度估计位置。两条路径分别回答“现在能否看到”和“过去在哪拍到”。[检索实现](tools/atlas_gpu/README.md) |
+| 如何保留定位精度，同时让三维浏览更流畅？ | 导航使用二维栅格，测量与核对使用 RGB-D 点云，沉浸式浏览使用独立的高斯漫游包。点云拖动保持绘制点数，漫游包按地图摘要匹配。[渲染对照](docs/INFINISPLAT_V3.md) |
+
+### 从现场问题到回归测试
+
+| 现场出现过的问题 | 处理方式 | 可运行的测试 |
+| --- | --- | --- |
+| 到点时，行进中的识别恰好返回，结果被丢弃 | 按任务身份和取消状态决定是否接收迟到的结果，格式异常保留为无效识别 | [寻物结果交接](test/test_find_replay_fix.py) |
+| 巡逻第二轮取景改变，影响变化判断 | 首轮锁定观察位姿，复访时检查拍照前后的位姿偏差 | [固定视角巡逻](test/test_patrol_fixed_pose.py) |
+| 无人画面也出现了迎宾确认卡 | 先独立判断现场是否有人，再进行外观比对，最后由操作者确认 | [空场景误报](test/test_welcome_false_positive.py) |
+
+## 一次室内与走廊联合建图
+
+| 输入 | 物体图 | 几何重建 | 可视化实验 |
+| --- | --- | --- | --- |
+| **289** 组 RGB-D，走廊 213 组、室内 76 组 | **158** 条物体记录 | **1,738,724** 个融合点 | InfiniSplat v3 共 **25** 个重叠分块 |
+
+这些数字描述这一批数据的规模。物体记录可能存在重复或漏检，识别准确率需要另行标注评估。完整原始数据、模型权重、现场配置与凭据均留在部署环境中。
+
+## 运行与验证
+
+- **离线查看**　[演示目录](demo/) 包含可独立运行的页面、实拍样本和局部几何数据。
+- **模拟 Agent**　[启动流程](docs/STARTUP.md) 提供样例场景图、模拟网页和实机启动方法。
+- **部署计算服务**　参阅 [模型与 BoxFusion](docs/SERVER_DEPLOYMENT.md)、[GPU 切片检索](tools/atlas_gpu/README.md) 和 [漫游包构建](docs/INFINISPLAT_V3.md)。外部模型、硬件 SDK 与 BoxFusion 引擎需单独准备。
+- **回归验证**　[离线测试](test/) 覆盖寻物、巡逻、迎宾、工作台网络边界、地图操作、检索、资源匹配和点云拖动。实机验收还需要现场检查底盘、相机和定位状态。
+
+本项目使用 [SAHI](https://github.com/obss/sahi)、[Grounding DINO](https://github.com/IDEA-Research/GroundingDINO) 和 [InfiniSplat v3](https://github.com/zju3dv/InfiniSplat/tree/main/InfiniSplat_v3) 等组件。图标授权见 [Font Awesome](map_icons/FONT-AWESOME-LICENSE.txt)。
