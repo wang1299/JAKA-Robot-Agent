@@ -6,9 +6,8 @@ StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=%h/.local/share/jaka-mapping-workbench/current
-Environment=PYTHONPATH=/home/pi/jaka-robot
 EnvironmentFile=%h/.config/jaka-mapping-workbench/runtime.env
-ExecStart=/home/pi/jaka/bin/python -u rgbd_collector/jaka_step.py --port 9002 --lan-bind $LAN_CIDR --lan-auth-file %h/.config/jaka-mapping-workbench/auth --camera-proxy-port 8184 --drive-proxy-port 8183 --data %h/jaka-mapping-workbench/stills --mapping-data %h/jaka-mapping-workbench/batches
+ExecStart=/home/pi/jaka/bin/python -u main.py mapping --port 9002 --lan-bind $LAN_CIDR --lan-auth-file %h/.config/jaka-mapping-workbench/auth --camera-proxy-port 8184 --drive-proxy-port 8183 --data %h/jaka-mapping-workbench/stills --mapping-data %h/jaka-mapping-workbench/batches
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGINT

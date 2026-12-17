@@ -4,7 +4,7 @@
 
 用户上传一张物品照片，系统从地图中选出值得查看的位置。用户确认路线后，机器人沿途抓拍，到点再核验。回看任务时，可以从地图上的物体追到原图、检测框和拍摄位置。
 
-[实机视频](#实机任务演示)　·　[下载离线演示](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)　·　[功能与实现](docs/FEATURES.md)　·　[实机操作](docs/OPERATIONS.md)　·　[部署指南](docs/STARTUP.md)　·　[三维重建](docs/INFINISPLAT_V3.md)
+[实机视频](#实机任务演示)　·　[下载离线演示](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)　·　[代码导览](docs/ARCHITECTURE.md)　·　[功能与实现](docs/FEATURES.md)　·　[实机操作](docs/OPERATIONS.md)　·　[部署指南](docs/STARTUP.md)　·　[三维重建](docs/INFINISPLAT_V3.md)
 
 ## 实机任务演示
 
@@ -31,12 +31,29 @@
 
 演示使用 3 张历史实拍、12 个观测框和局部点云。这里重放已有结果。在线推理与底盘控制由实机系统提供。
 
+## 快速启动
+
+在仓库根目录运行。离线回放只使用 Python 标准库，打开 [本机演示页](http://127.0.0.1:8090/) 即可体验。
+
+```bash
+python main.py demo
+```
+
+| 想体验什么 | 命令 | 运行条件 |
+| --- | --- | --- |
+| 模拟任务与地图交互 | `python main.py vision --mock` | 安装基础依赖后打开 [JAKA Vision](http://127.0.0.1:8080/)，全新副本使用样例地图 |
+| 采集、扫图与导航 | `python main.py mapping` | 在设备端打开 [建图工作台](http://127.0.0.1:9002/mapping)，实操需要底盘、相机及标定 |
+| 在历史帧中检索小物体 | `python main.py retrieval` | 在配置好权重、数据和认证的 [GPU 服务器](docs/RETRIEVAL.md) 上启动 |
+| 查看所有入口 | `python main.py --help` | 使用 `python main.py <命令> --help` 查看单项参数 |
+
+[设备部署与旧版本迁移](docs/STARTUP.md) · [源码导览](docs/ARCHITECTURE.md) · [回归测试](tests/)
+
 ## 两个操作入口
 
 | 入口 | 可以完成的工作 | 核心代码 |
 | --- | --- | --- |
-| **JAKA Vision** | 文字、语音和参考图交互，地图问答，五类任务，任务确认与停止，照片核验，历史回放，增量地图审核 | [任务执行](robot_web.py) · [技能定义](robot_skills.py) |
-| **建图工作台** | 底盘遥控、激光 SLAM、RGB-D 同步采集、续扫修图、地图切换、校正导航、物体检索、点云与漫游 | [工作台](rgbd_collector/mapping.html) · [采集服务](rgbd_collector/jaka_step.py) |
+| **JAKA Vision** | 文字、语音和参考图交互，地图问答，五类任务，任务确认与停止，照片核验，历史回放，增量地图审核 | [任务执行](src/jaka_robot/web/tasks.py) · [技能定义](src/jaka_robot/agent/skills.py) |
+| **建图工作台** | 底盘遥控、激光 SLAM、RGB-D 同步采集、续扫修图、地图切换、校正导航、物体检索、点云与漫游 | [工作台](frontend/mapping/mapping.html) · [采集服务](src/jaka_robot/mapping/workbench.py) |
 
 | 按路线执行任务 | 核对新物体的多帧证据 |
 | --- | --- |
@@ -70,21 +87,29 @@ flowchart LR
 
 **两条地图更新路径**　工作台封存后可按配置触发独立批次重建。Agent 的正式物体图采用手动上传、逐项审核、版本校验和确认合并。底盘用于导航的占据栅格另行启用和校正。
 
+## 从任务读代码
+
+| 问题 | 从哪里开始 | 下一步 |
+| --- | --- | --- |
+| 一句话怎样变成受约束的动作？ | [Agent 工具调用](src/jaka_robot/agent/runner.py) · [规划校验](src/jaka_robot/agent/planner.py) | [任务状态](src/jaka_robot/web/tasks.py) · [步骤执行](src/jaka_robot/navigation/executor.py) · [底盘通信](src/jaka_robot/navigation/chassis.py) |
+| 机器人为什么认为找到了目标？ | [相机采集](src/jaka_robot/perception/camera.py) · [视觉核验](src/jaka_robot/perception/vision.py) | [观测记录](src/jaka_robot/perception/journal.py) · [物体证据](src/jaka_robot/scene_graph/evidence.py) |
+| 建图后如何再次检索？ | [激光 SLAM](src/jaka_robot/mapping/slam/laser.py) · [BoxFusion 队列](src/jaka_robot/scene_graph/boxfusion/) | [切片检索](src/jaka_robot/retrieval/sahi/) · [三维重建](src/jaka_robot/reconstruction/) |
+
 ## 三个值得展开的工程问题
 
 | 问题 | 实现与取舍 |
 | --- | --- |
 | 如何防止一句含糊指令让机器人直接移动？ | 规划器只能引用当前地图中的目标。存在歧义就澄清，移动前检查任务卡、地图和底盘状态。执行器单独管理取消、会话占用和遥控超时。[执行流程](docs/FEATURES.md#任务与控制) |
-| 地图中没有小物品怎么办？ | 在线寻物按可放置物品的地点规划现场核验。历史检索对同批原图做整图和切片检测，合并重复框，再用深度估计位置。两条路径分别回答“现在能否看到”和“过去在哪拍到”。[检索实现](tools/atlas_gpu/README.md) |
+| 地图中没有小物品怎么办？ | 在线寻物按可放置物品的地点规划现场核验。历史检索对同批原图做整图和切片检测，合并重复框，再用深度估计位置。两条路径分别回答“现在能否看到”和“过去在哪拍到”。[检索实现](docs/RETRIEVAL.md) |
 | 如何保留定位精度，同时让三维浏览更流畅？ | 导航使用二维栅格，测量与核对使用 RGB-D 点云，沉浸式浏览使用独立的高斯漫游包。点云拖动保持绘制点数，漫游包按地图摘要匹配。[渲染对照](docs/INFINISPLAT_V3.md) |
 
 ### 从现场问题到回归测试
 
 | 现场出现过的问题 | 处理方式 | 可运行的测试 |
 | --- | --- | --- |
-| 到点时，行进中的识别恰好返回，结果被丢弃 | 按任务身份和取消状态决定是否接收迟到的结果，格式异常保留为无效识别 | [寻物结果交接](test/test_find_replay_fix.py) |
-| 巡逻第二轮取景改变，影响变化判断 | 首轮锁定观察位姿，复访时检查拍照前后的位姿偏差 | [固定视角巡逻](test/test_patrol_fixed_pose.py) |
-| 无人画面也出现了迎宾确认卡 | 先独立判断现场是否有人，再进行外观比对，最后由操作者确认 | [空场景误报](test/test_welcome_false_positive.py) |
+| 到点时，行进中的识别恰好返回，结果被丢弃 | 按任务身份和取消状态决定是否接收迟到的结果，格式异常保留为无效识别 | [寻物结果交接](tests/test_find_replay_fix.py) |
+| 巡逻第二轮取景改变，影响变化判断 | 首轮锁定观察位姿，复访时检查拍照前后的位姿偏差 | [固定视角巡逻](tests/test_patrol_fixed_pose.py) |
+| 无人画面也出现了迎宾确认卡 | 先独立判断现场是否有人，再进行外观比对，最后由操作者确认 | [空场景误报](tests/test_welcome_false_positive.py) |
 
 ## 一次室内与走廊联合建图
 
@@ -98,7 +123,7 @@ flowchart LR
 
 - **离线查看**　[演示目录](demo/) 包含可独立运行的页面、实拍样本和局部几何数据。
 - **模拟 Agent**　[启动流程](docs/STARTUP.md) 提供样例场景图、模拟网页和实机启动方法。
-- **部署计算服务**　参阅 [模型与 BoxFusion](docs/SERVER_DEPLOYMENT.md)、[GPU 切片检索](tools/atlas_gpu/README.md) 和 [漫游包构建](docs/INFINISPLAT_V3.md)。外部模型、硬件 SDK 与 BoxFusion 引擎需单独准备。
-- **回归验证**　[离线测试](test/) 覆盖寻物、巡逻、迎宾、工作台网络边界、地图操作、检索、资源匹配和点云拖动。实机验收还需要现场检查底盘、相机和定位状态。
+- **部署计算服务**　参阅 [模型与 BoxFusion](docs/SERVER_DEPLOYMENT.md)、[GPU 切片检索](docs/RETRIEVAL.md) 和 [漫游包构建](docs/INFINISPLAT_V3.md)。外部模型、硬件 SDK 与 BoxFusion 引擎需单独准备。
+- **回归验证**　[离线测试](tests/) 覆盖寻物、巡逻、迎宾、工作台网络边界、地图操作、检索、资源匹配和点云拖动。实机验收还需要现场检查底盘、相机和定位状态。
 
-本项目使用 [SAHI](https://github.com/obss/sahi)、[Grounding DINO](https://github.com/IDEA-Research/GroundingDINO) 和 [InfiniSplat v3](https://github.com/zju3dv/InfiniSplat/tree/main/InfiniSplat_v3) 等组件。图标授权见 [Font Awesome](map_icons/FONT-AWESOME-LICENSE.txt)。
+本项目使用 [SAHI](https://github.com/obss/sahi)、[Grounding DINO](https://github.com/IDEA-Research/GroundingDINO) 和 [InfiniSplat v3](https://github.com/zju3dv/InfiniSplat/tree/main/InfiniSplat_v3) 等组件。图标授权见 [Font Awesome](frontend/assets/map_icons/FONT-AWESOME-LICENSE.txt)。

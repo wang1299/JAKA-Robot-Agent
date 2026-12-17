@@ -6,7 +6,7 @@
 
 ## 任务与控制
 
-[JAKA Vision](../robot_web.py) 提供浏览器操作端，支持文字、语音转写、上传图片、相机观察、历史会话、任务卡及媒体回看。[技能目录](../robot_skills.py) 声明参数，任务执行器检查地图对象、参考图、当前会话和底盘状态。
+[JAKA Vision](../src/jaka_robot/web/server.py) 提供浏览器操作端，支持文字、语音转写、上传图片、相机观察、历史会话、任务卡及媒体回看。[技能目录](../src/jaka_robot/agent/skills.py) 声明参数，任务执行器检查地图对象、参考图、当前会话和底盘状态。
 
 | 技能 | 可以这样提问 | 执行时检查什么 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@
 | 视觉巡逻 | 在两个指定地点间巡逻，检查变化 | 首轮记录基线照片及观察位姿，后续复访。位姿超差和拍摄失败单独记录 |
 | 迎宾接待 | 去接客点接参考图中的来客，带到指定地点 | 发现候选后显示照片，等待操作者在网页确认，再进入引导阶段 |
 
-任务卡展示计划、状态和停止入口。遥控采用独立控制会话，有输入序号、租约和底盘状态检查。工作台使用 [Agent 互锁](../rgbd_collector/agent_interlock.py) 辅助判断是否有人占用底盘。连接失效、状态过期和未确认停稳需要明确提示。
+任务卡展示计划、状态和停止入口。遥控采用独立控制会话，有输入序号、租约和底盘状态检查。工作台使用 [Agent 互锁](../src/jaka_robot/mapping/agent_interlock.py) 辅助判断是否有人占用底盘。连接失效、状态过期和未确认停稳需要明确提示。
 
 | 寻物时的路线与抓拍 | 观察结果与空间关系分析 |
 | --- | --- |
@@ -26,17 +26,17 @@
 
 ## 建图工作台
 
-[工作台页面](../rgbd_collector/mapping.html) 将地图作为主画布，按操作切换工具栏。相关功能取决于底盘接口、相机和工作目录中的资源。
+[工作台页面](../frontend/mapping/mapping.html) 将地图作为主画布，按操作切换工具栏。相关功能取决于底盘接口、相机和工作目录中的资源。
 
 | 分区 | 可执行操作 | 对应实现 |
 | --- | --- | --- |
-| 主视图 | 查看底盘当前图、楼层、位置、激光、路径、电量与急停状态。支持图层切换、缩放、跟踪、测距、定位校正、点图导航、取消与诊断 | [遥测](../rgbd_collector/map_telemetry.py) · [定位和导航](../rgbd_collector/map_navigation.py) |
-| 主视图 · 点位工具 | 绘制点位、禁行线、区域与路径，按地图版本保存。下发时核对地图和楼层。普通点位、减速区等按底盘支持范围发布 | [标注](../rgbd_collector/map_annotations.py) |
-| 建图工具 · 扫图 | 新建、继续扫图，键盘或按钮遥控，选择速度档，查看激光匹配、关键帧、轨迹和回环统计。可在扫描时标注 | [SLAM](../rgbd_collector/laser_slam.py) · [控制](../rgbd_collector/mapping-drive.js) |
-| 建图工具 · 采集 | 预览、手动拍摄、按时间或位移与转角采样、连续彩色与深度记录、封存和下载。定时默认 1 秒，实际间隔以采集时间为准 | [采集工作区](../rgbd_collector/mapping_workspace.py) · [相机中继](../rgbd_collector/camera_relay.py) |
-| 建图工具 · 修图 | 分别绘制占据、空闲和未知区域，清理、撤销、重做、恢复原图。物体展示底图可单独修整 | [地图存档](../rgbd_collector/map_archive.py) · [底图修整](../rgbd_collector/map_finish.py) |
-| 拟物体地图 | 地图与三维点云切换，按名称或编号检索，筛选室内和走廊，查看坐标、原图、检测框、多帧证据，发起 SAHI 重搜。匹配漫游包时可进入三维浏览 | [场景数据](../rgbd_collector/object_scenes.py) · [检索与渲染](../rgbd_collector/mapping-indoor.js) |
-| 地图管理 | 查看历史批次、修订、重命名、复制、导出、读取底盘图副本、导入并启用新地图 | [地图操作](../rgbd_collector/mapping-operations.js) |
+| 主视图 | 查看底盘当前图、楼层、位置、激光、路径、电量与急停状态。支持图层切换、缩放、跟踪、测距、定位校正、点图导航、取消与诊断 | [遥测](../src/jaka_robot/mapping/telemetry.py) · [定位和导航](../src/jaka_robot/mapping/navigation.py) |
+| 主视图 · 点位工具 | 绘制点位、禁行线、区域与路径，按地图版本保存。下发时核对地图和楼层。普通点位、减速区等按底盘支持范围发布 | [标注](../src/jaka_robot/mapping/annotations.py) |
+| 建图工具 · 扫图 | 新建、继续扫图，键盘或按钮遥控，选择速度档，查看激光匹配、关键帧、轨迹和回环统计。可在扫描时标注 | [SLAM](../src/jaka_robot/mapping/slam/laser.py) · [控制](../frontend/mapping/mapping-drive.js) |
+| 建图工具 · 采集 | 预览、手动拍摄、按时间或位移与转角采样、连续彩色与深度记录、封存和下载。定时默认 1 秒，实际间隔以采集时间为准 | [采集工作区](../src/jaka_robot/mapping/workspace.py) · [相机中继](../src/jaka_robot/mapping/rgbd/camera_relay.py) |
+| 建图工具 · 修图 | 分别绘制占据、空闲和未知区域，清理、撤销、重做、恢复原图。物体展示底图可单独修整 | [地图存档](../src/jaka_robot/mapping/archive.py) · [底图修整](../src/jaka_robot/mapping/finish.py) |
+| 拟物体地图 | 地图与三维点云切换，按名称或编号检索，筛选室内和走廊，查看坐标、原图、检测框、多帧证据，发起 SAHI 重搜。匹配漫游包时可进入三维浏览 | [场景数据](../src/jaka_robot/scene_graph/scenes.py) · [检索与渲染](../frontend/mapping/mapping-indoor.js) |
+| 地图管理 | 查看历史批次、修订、重命名、复制、导出、读取底盘图副本、导入并启用新地图 | [地图操作](../frontend/mapping/mapping-operations.js) |
 
 ### 为什么校正需要回读
 
@@ -54,11 +54,11 @@
 | 人工复核 | Agent 手动上传，局部建图后展示多帧候选，与旧图按类别和几何位置匹配，选择新增、更新或跳过 | 需要确认后合并。遮挡和漏检都可能造成缺失，旧物体不会因此自动删除 |
 | 历史追溯 | 地图手动编辑、删除物体、查看变更与版本、按会话回退。记录任务与版本的关联 | 校验当前基线，避免用过时结果覆盖后来修改的地图 |
 
-[任务采集队列](../robot_map_update.py) · [服务端发布](../task_map_server.py) · [审核与合并](../task_map_review.py) · [工作台独立批次](../rgbd_collector/boxfusion_jobs.py) · [单卡重搜](../tools/atlas_gpu/README.md)
+[任务采集队列](../src/jaka_robot/scene_graph/updates.py) · [服务端发布](../src/jaka_robot/scene_graph/boxfusion/queue.py) · [审核与合并](../src/jaka_robot/scene_graph/review.py) · [工作台独立批次](../src/jaka_robot/scene_graph/boxfusion/jobs.py) · [单卡重搜](RETRIEVAL.md)
 
 ## 从一个结论追到一张图
 
-- **会话与媒体**　[SQLite 记录](../robot_memory.py) 管理对话、任务状态和重启后的历史记录。照片、视频、语音与参考图按任务或会话关联，支持回看和清理。
+- **会话与媒体**　[SQLite 记录](../src/jaka_robot/agent/memory.py) 管理对话、任务状态和重启后的历史记录。照片、视频、语音与参考图按任务或会话关联，支持回看和清理。
 - **主动感知与采集对齐**　`/perception` 和 `/acquisition` 展示输入状态、采集路径、传感器时间配对、位姿及可用的语音记录。
 - **物体详情与图像边**　`/object-detail` 查看物体几何和观测。`/scene-graph` 从两个物体共同出现的历史帧建立边，也可以从原图回查关联对象。共同出现只证明同框，空间语义还要单独核验。
 - **多视角证据**　聊天记录可并排展示已关联的第一视角和第三视角照片。现场照片、历史导入和人工补充图按来源区分。`/viewpoints` 保留兼容查看功能。

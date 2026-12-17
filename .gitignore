@@ -69,3 +69,16 @@ tour289/
 *.zip
 *.tar
 *.tar.gz
+
+# Local workbench, model files and snapshots
+mapping_data/
+*.bak
+shot.jpg
+obs_turn.png
+approach.png
+distance_color.png
+slam_live.*
+slam_uploaded.*
+*depth*.npy
+*.egg-info/
+.ruff_cache/

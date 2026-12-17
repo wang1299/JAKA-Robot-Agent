@@ -123,7 +123,7 @@
 初始建图旧包含 `metadata.jsonl`、`rgb/` 和 `depth/` 时，可在安装了 OpenCV 的运行环境中导入。例如树莓派上：
 
 ```bash
-/home/pi/jaka/bin/python tools/import_historical_observations.py \
+/home/pi/jaka/bin/python scripts/import_historical_observations.py \
   --source /path/to/received_frames \
   --graph /home/pi/jaka-robot/zmq_scene_graph.json \
   --media-root /home/pi/jaka-robot/conversation_data/media

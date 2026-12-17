@@ -1,0 +1,16 @@
+[Unit]
+Description=JAKA atlas SAHI GPU worker
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/jaka-robot
+ExecStart=%h/jaka-atlas-gpu/atlas-env/bin/python -u main.py retrieval
+EnvironmentFile=%h/.config/jaka-atlas-gpu.env
+Environment=OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=true
+TimeoutStopSec=15
+[Install]
+WantedBy=default.target

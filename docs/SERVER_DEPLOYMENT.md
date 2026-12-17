@@ -16,12 +16,17 @@ curl -fsS --max-time 10 http://127.0.0.1:8001/v1/models
 
 ```bash
 cd /home/pi/jaka-robot
-JAKA_MODEL_SSH_USER=model-user JAKA_MODEL_SSH_HOST=model-host bash tunnel.sh foreground
+JAKA_MODEL_SSH_USER=model-user JAKA_MODEL_SSH_HOST=model-host bash scripts/tunnel.sh foreground
 ```
 
 替换服务器用户名和地址，并使用现场已经核对过的 SSH 主机密钥。可通过 `JAKA_MODEL_SSH_IDENTITY` 指定当前操作者的私钥路径。
 
 ## BoxFusion 增量建图
+
+**新目录的入口**　新部署在完整仓库中执行 `python main.py map-queue --help`。命令行可用 `python main.py map-queue` 替换下文示例的 `./server-run app/task_map_server.py`，保留后面的操作和参数。在 BoxFusion 环境里运行，并把包含 `incremental_map.py` 和 `map_pipeline.py` 的外部工程目录加入该环境的 Python 搜索路径。
+
+**树莓派通过 SSH 调用时**　协议只传入一个脚本路径，配置里的 `server.entrypoint` 应填写计算端 [deploy/server/map_queue.py](../deploy/server/map_queue.py) 的绝对路径，`server.profile` 应指定实际配置路径。入口会调用同一队列模块。原有服务器仍使用下方的现场路径，已配置的专用通道无需随展示仓库改动。
+
 
 树莓派 `map_update_config.json` 的地图服务器指向现用单卡服务器，使用 982 基线专属队列。与视觉和 Agent 推理共用机器，各自通过自己的接口或队列工作。
 
@@ -69,9 +74,9 @@ cd $HOME/jaka-map-982
 
 ## 独立工作台的批次提交
 
-上面的脚本和服务路径是已经部署好的主机示例。仓库包含 [队列入口](../task_map_server.py)、[局部建图适配器](../task_map_build.py) 和 [模型目录适配器](../deploy/server/serve_local_models.py)。模型启动脚本、服务器环境、BoxFusion 引擎及其发布模块需在计算端另行准备。
+上面的脚本和服务路径是已经部署好的主机示例。仓库包含 [队列入口](../src/jaka_robot/scene_graph/boxfusion/queue.py)、[局部建图适配器](../src/jaka_robot/scene_graph/boxfusion/build.py) 和 [模型目录适配器](../deploy/server/serve_local_models.py)。模型启动脚本、服务器环境、BoxFusion 引擎及其发布模块需在计算端另行准备。
 
-工作台通过 `rgbd_collector/jaka_step.py --boxfusion-profile /path/to/profile.json` 开启封存后的批次建图。默认服务模板没有配置这个选项。配置字段由 [BoxFusionJobs](../rgbd_collector/boxfusion_jobs.py) 读取。
+工作台通过 `python main.py mapping --boxfusion-profile /path/to/profile.json` 开启封存后的批次建图。默认服务模板没有配置这个选项。配置字段由 [BoxFusionJobs](../src/jaka_robot/scene_graph/boxfusion/jobs.py) 读取。
 
 | 字段 | 作用 |
 | --- | --- |
@@ -79,6 +84,6 @@ cd $HOME/jaka-map-982
 | `remote_directory`、`python` | 服务器批次根目录与计算环境解释器 |
 | `repo`、`config`、`semantic_model` | BoxFusion 工程位置、运行配置和语义模型参数 |
 | `device`、`interval` | 计算设备和回放间隔，按部署设置 |
-| `sahi` | 可选的批次后处理，包含本地解释器和权重路径。交互式单卡重搜使用[独立服务](../tools/atlas_gpu/README.md) |
+| `sahi` | 可选的批次后处理，包含本地解释器和权重路径。交互式单卡重搜使用[独立服务](RETRIEVAL.md) |
 
-[远程执行器](../rgbd_collector/boxfusion_remote.py) 依赖计算端已有的 `map_update_protocol` 和 `update_map`。这条路径需要允许受控的远程执行与文件传输。仅能提交 Agent 增量任务的专用密钥不能直接复用。新批次应先在独立目录核验回执与场景图。
+[远程执行器](../src/jaka_robot/scene_graph/boxfusion/remote.py) 依赖计算端已有的 `map_update_protocol` 和 `update_map`。这条路径需要允许受控的远程执行与文件传输。仅能提交 Agent 增量任务的专用密钥不能直接复用。新批次应先在独立目录核验回执与场景图。
