@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from hashlib import sha256
 import json
 import multiprocessing
 import os
@@ -334,7 +335,36 @@ class Handler(BaseHTTPRequestHandler):
         for key, value in (headers or {}).items():
             self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(data)
+        # socket.sendall has one timeout for the entire write. Keep that timeout
+        # for stalled clients, without limiting a whole point cloud to 12 seconds.
+        buf = memoryview(data)
+        try:
+            for start in range(0, len(buf), 65536):
+                self.wfile.write(buf[start:start + 65536])
+        except (ConnectionError, TimeoutError):
+            # Headers have already gone out. Never append a second HTTP reply.
+            self.close_connection = True
+
+    def send_cloud(self, data, mime):
+        """Serve a single byte range, including resumptions of the same cloud."""
+        size = len(data)
+        tag = '"' + sha256(data).hexdigest() + '"'
+        headers = {"Accept-Ranges": "bytes", "ETag": tag}
+        if self.headers.get("If-Match", "*") not in ("*", tag):
+            return self.send_data(b"", mime, status=412, headers=headers)
+        requested = self.headers.get("Range", "")
+        if not requested or self.headers.get("If-Range", tag) != tag:
+            return self.send_data(data, mime, headers=headers)
+        match = re.fullmatch(r"bytes=([0-9]{0,15})-([0-9]{0,15})", requested.strip())
+        if match and any(match.groups()):
+            first, last = match.groups()
+            start = int(first) if first else max(0, size - int(last))
+            end = min(int(last), size - 1) if first and last else size - 1
+            if start <= end:
+                headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+                return self.send_data(memoryview(data)[start:end+1], mime, status=206, headers=headers)
+        headers["Content-Range"] = f"bytes */{size}"
+        return self.send_data(b"", mime, status=416, headers=headers)
 
     def send_json(self, data, *, status=200):
         self.send_data(json.dumps(data, ensure_ascii=False, allow_nan=False).encode(),
@@ -394,6 +424,8 @@ class Handler(BaseHTTPRequestHandler):
             "/mapping-clearance.js": ("mapping-clearance.js", "application/javascript; charset=utf-8"),
             "/mapping-indoor.js": ("mapping-indoor.js", "application/javascript; charset=utf-8"),
             "/mapping-console.js": ("mapping-console.js", "application/javascript; charset=utf-8"),
+            "/mapping-versions.js": ("mapping-versions.js", "application/javascript; charset=utf-8"),
+            "/mapping-versions.css": ("mapping-versions.css", "text/css; charset=utf-8"),
             "/mapping.js": ("mapping.js", "application/javascript; charset=utf-8"),
             "/mapping-drive.js": ("mapping-drive.js", "application/javascript; charset=utf-8"),
             "/mapping-review.js": ("mapping-review.js", "application/javascript; charset=utf-8"),
@@ -406,6 +438,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data((MAPPING_UI / file).read_bytes(), mime)
             return
         mapping = self.server.mapping
+        if path.startswith("/api/mapping/life/"):
+            from jaka_robot.mapping.lifemap.web import handle
+            return handle(self, path.removeprefix("/api/mapping/life/"))
         if path == "/mapping-tour" or path.startswith("/api/mapping/tour/"):
             from jaka_robot.scene_graph.scenes import tour_resource
             try:
@@ -421,9 +456,13 @@ class Handler(BaseHTTPRequestHandler):
             from jaka_robot.scene_graph.scenes import product
             try:
                 data, mime = product(mapping, path.removeprefix("/api/mapping/products/"))
-                self.send_data(data, mime)
             except (ValueError, OSError, KeyError, IndexError, TypeError):
                 self.send_json({"error":"地图结果不存在或尚未生成"}, status=404)
+            else:
+                if path.endswith("/cloud"):
+                    self.send_cloud(data, mime)
+                else:
+                    self.send_data(data, mime)
             return
         if path.startswith("/api/mapping/indoor/"):
             from jaka_robot.retrieval.indoor_bridge import viewer
@@ -434,7 +473,10 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError):
                 self.send_json({"error": "室内模型暂不可用，请检查 18147 服务或稍后刷新"}, status=503)
             else:
-                self.send_data(data, mime)
+                if path.endswith("/cloud"):
+                    self.send_cloud(data, mime)
+                else:
+                    self.send_data(data, mime)
             return
         if path == "/api/mapping/state":
             self.send_json({**mapping.state(), "token": session.token})
@@ -666,6 +708,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.control_only:
             self.send_json({"error": "此端口用于底盘遥控"}, status=404)
             return
+        if self.path.startswith("/api/mapping/life/"):
+            from jaka_robot.mapping.lifemap.web import handle
+            return handle(self, self.path.removeprefix("/api/mapping/life/"), post=True)
         rescan = re.fullmatch(r"/api/mapping/sahi/(start|status|stop)", self.path)
         if rescan:
             if not self.authorized():
@@ -674,7 +719,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 result = search.request(self.server.mapping, rescan[1], self.read_settings(1024))
             except (OSError, KeyError, IndexError, TypeError, OverflowError, json.JSONDecodeError):
-                self.send_json({"error": "切片检索暂不可用，请检查单卡机 GPU 服务及网络后重试"}, status=503)
+                self.send_json({"error": "切片检索暂不可用，请检查 GPU 服务及网络后重试"}, status=503)
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, status=409)
             else:
@@ -1005,6 +1050,9 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             parser.exit(1, "这个数据目录已有采集服务在运行\n")
+        if not args.control_only and os.environ.get("JAKA_LIFEMAP") == "1":
+            from jaka_robot.mapping.lifemap.web import Service
+            mapping.life = Service(mapping, navigation)
         shared = dict(collector=session, mapping=mapping, control=control, navigation=navigation,
                       annotations=annotations, telemetry=telemetry, control_only=args.control_only,
                       lan_auth=lan_auth, trusted_network=args.trusted_network, daemon_threads=args.control_only)
@@ -1028,6 +1076,10 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
+            if hasattr(mapping, "life"):
+                mapping.life.sync.stop.set()
+                mapping.life.sync.wake.set()
+                mapping.life.worker.join(timeout=3)
             if telemetry:
                 telemetry.close()
             control.close()

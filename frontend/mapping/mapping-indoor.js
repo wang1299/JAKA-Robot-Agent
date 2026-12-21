@@ -31,14 +31,127 @@
   const products = "/api/mapping/products/";
   const offline = window.mappingArchive;
   let requestedBatch = "", source = "", scope = "", finish = true;
+  let loading, pinned="", comparison="", assets="", locateUid="";
+  const tileCache=new Map();
+  function cacheTile(key,data) {
+    tileCache.delete(key);
+    tileCache.set(key,data);
+    while (tileCache.size>350) tileCache.delete(tileCache.keys().next().value);
+  }
+  async function tiled(model, signal) {
+    const entries=Object.values(model.tiles);
+    const n=model.vertices;
+    const bytes=new ArrayBuffer(n*9), pos=new Int16Array(bytes,0,3*n), col=new Uint8Array(bytes,6*n);
+    let cursor=0,index=0,completed=0;
+    async function worker() {
+      while(index<entries.length) {
+        const tile=entries[index++],count=tile.vertices;
+        let data=tileCache.get(tile.sha256);
+        if(!data) {
+          data=await downloadCloud("/api/mapping/life/tile/"+tile.sha256,tile,signal,true);
+          if (signal.aborted) return;
+          cacheTile(tile.sha256,data);
+        }
+        if (signal.aborted) return;
+        pos.set(new Int16Array(data,0,count*3),cursor);
+        col.set(new Uint8Array(data,count*6),cursor);
+        cursor+=count*3;
+        message("正在合并点云分块 · "+Math.floor(++completed*100/entries.length)+"%");
+      }
+    }
+    await Promise.all(Array.from({length:4},worker));
+    if(signal.aborted)throw signal.reason;
+    if(cursor!==n*3)throw Error("点云分块不完整");
+    return bytes;
+  }
+  function splitBase(bytes,model) {
+    const p=new Int16Array(bytes,0,model.vertices*3),c=new Uint8Array(bytes,model.vertices*6),parts=new Map();
+    for (const [key,t] of Object.entries(model.tiles)) {
+      const b=new ArrayBuffer(t.vertices*9);
+      parts.set(key,{b,p:new Int16Array(b,0,t.vertices*3),c:new Uint8Array(b,t.vertices*6),i:0});
+    }
+    for(let j=0;j<p.length;j+=3) {
+      const x=Math.floor((p[j]*model.unit_m+model.origin[0])/3), y=Math.floor((p[j+1]*model.unit_m+model.origin[1])/3);
+      const part=parts.get(x+"_"+y);
+      if(!part || part.i>=part.p.length) return;
+      for(let k=0;k<3;k++){part.p[part.i]=p[j+k];part.c[part.i++]=c[j+k]}
+    }
+    for(const [key,part] of parts) if(part.i===part.p.length) cacheTile(model.tiles[key].sha256,part.b);
+  }
   async function get(url) {
     if (offline) return offline.read(url);
-    const r=await fetch(url,{cache:"no-store"});
+    const r=await fetch(url,{cache:"no-store",signal:loading.signal});
     if (!r.ok) throw Error("未能读取地图数据，请刷新重试");
     return r;
   }
+  async function downloadCloud(path, model, signal, quiet=false) {
+    if (offline) return (await offline.read(path)).arrayBuffer();
+    let bytes, received=0, tag=model ? '"'+model.sha256+'"' : "";
+    const mismatch="点云版本与当前地图不一致，请点击刷新";
+    for (let attempt=0; attempt<3; ++attempt) {
+      if (signal.aborted) throw signal.reason;
+      const headers={};
+      if (tag) headers["If-Match"]=tag;
+      if (received && tag) headers.Range="bytes="+received+"-";
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      signal.addEventListener("abort",cancel,{once:true});
+      let timer;
+      const reset=()=>{
+        clearTimeout(timer);
+        timer=setTimeout(cancel,25000);
+      };
+      try {
+        reset();
+        const r=await fetch(path,{cache:"no-store",headers,signal:controller.signal});
+        if (r.status===412 || r.status===416) throw Error(mismatch);
+        if (!r.ok) throw Error("点云读取失败，请点击刷新");
+        const etag=r.headers.get("ETag");
+        if (tag && etag && tag!==etag) throw Error(mismatch);
+        tag=etag || "";
+        const length=Number(r.headers.get("Content-Length"));
+        if (r.status===206) {
+          if (!headers.Range || !etag || r.headers.get("Content-Range")!==
+              "bytes "+received+"-"+(bytes.length-1)+"/"+bytes.length) throw Error(mismatch);
+        } else {
+          received=0;
+          const size=model ? model.vertices*9 : length;
+          if (!Number.isSafeInteger(size) || size<=0 || size%9 || (length && length!==size)) throw Error(mismatch);
+          bytes=new Uint8Array(size);
+        }
+        const reader=r.body.getReader();
+        let shown=-1;
+        while (received<bytes.length) {
+          reset();
+          const {done,value}=await reader.read();
+          if (done) throw new TypeError("incomplete");
+          if (signal.aborted) throw signal.reason;
+          if (received+value.length>bytes.length) throw Error(mismatch);
+          bytes.set(value,received);
+          received+=value.length;
+          const percent=Math.floor(received*100/bytes.length);
+          if (!quiet && percent!==shown) {
+            message((attempt?"正在续传三维点云":"正在加载三维点云")+" · "+percent+"%");
+            shown=percent;
+          }
+        }
+        return bytes.buffer;
+      } catch (error) {
+        if (signal.aborted || !(error instanceof TypeError || error.name==="AbortError")) throw error;
+        if (attempt===2) throw Error("点云下载中断，请检查网络后点击右上角刷新");
+        message("点云传输中断，正在重试（"+(attempt+1)+"/2）");
+        await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort",cancel);
+        controller.abort();
+      }
+    }
+  }
   async function load(name, refresh = false, preserve = false) {
     const request = ++epoch;
+    loading?.abort();
+    loading=new AbortController();
     const carry=selectedExample==="online" && scan && !requestedBatch;
     const oldPage=page;
     const oldView=view;
@@ -83,7 +196,16 @@
         sel.hidden=three || choices.length<2;
       }
       if (source) {
-        room=await (await get(products+source+"/scene")).json();
+        const requested=source==="combined" && pinned;
+        const path=requested?"/api/mapping/life/"+pinned+(comparison?"/compare/"+comparison:""):products+source;
+        room=await (await get(path+"/scene")).json();
+        if (request!==epoch) return;
+        assets=room.version?"/api/mapping/life/"+room.version:products+source;
+        if($("life-return")) $("life-return").hidden=!requested;
+        if ($("life-scene") && room.version) {
+          $("life-scene").textContent=room.version+(comparison?" 对比 "+comparison:" · 版本与更新");
+          if ($("room-tour") && room.version!=="V1.0") $("room-tour").textContent="基线漫游 ↗";
+        }
         if(request!==epoch) return;
         if (three && !room.model) source="";
       }
@@ -97,13 +219,9 @@
         room=three?index.recent:index.hall;
       }
       if (three) {
-        const revision=source?room.model.sha256:index.revision;
-        if (!cloud || refresh || cloud.revision!==revision) {
-          const bytes=await (await get(source?products+source+"/cloud":url("cloud"))).arrayBuffer(), n=bytes.byteLength/9;
-          if(!Number.isInteger(n)||!n||source && (n!==room.model.vertices || room.model.coordinate!==room.coordinate)) throw Error("点云数据与地图不符");
-          if(request!==epoch) return;
-          cloud={revision,n,pos:new Int16Array(bytes,0,n*3),rgb:new Uint8Array(bytes,n*6)};
-        }
+        const revision=source?(room.model.tileVersion||room.model.sha256):index.revision;
+        if (source && room.model.coordinate!==room.coordinate) throw Error("点云数据与地图不符");
+        if (refresh || cloud?.revision!==revision) cloud=null;
         $("room-full").hidden=!!offline || !!source;
       }
       if (!three) {
@@ -111,7 +229,7 @@
         $("room-finish").setAttribute("aria-pressed",String(finish));
         $("room-finish").textContent=finish?"已修整 · 看原图":"原图 · 自动修整";
         image=new Image();
-        image.src=offline ? (finish?"finished.png":"map.png") : source ? products+source+(finish?"/map.png":"/raw.png") : url("hall.png");
+        image.src=offline ? (finish?"finished.png":"map.png") : source ? assets+(finish?"/map.png":"/raw.png") : url("hall.png");
         await image.decode();
         if(request!==epoch) return;
         if(!source) image=desk.colourMap(image);
@@ -122,27 +240,49 @@
       $("scene-id").textContent=source==="combined"?"室外 + 室内":three?"室内 · "+room.title:room.title;
       $("room-count").textContent=room.objects.length+" 个物体 · "+room.frames+(source||three?" 组 RGB-D":" 张照片");
       $("scene-id").title=room.sessions?.[1]?.batch_id || room.title;
-      $("room-help").textContent=three?"拖动旋转 · 滚轮缩放":source==="combined"?"室外 "+room.sessions[0].frames+" 组 · 室内 "+room.sessions[1].frames+" 组":"拖动平移 · 滚轮缩放";
-      $("room-source").textContent=three?(source?(cloud.n/10000).toFixed(1)+" 万点 · 拖动旋转 · Shift 拖动平移":"历史点云 · 仅查看"):!source?"走廊底图":finish?"修整展示图 · 灰色为未知区域":"原始 SLAM · 仅查看";
-      message("");
+      $("room-help").textContent=three?"拖动旋转 · 滚轮缩放":source==="combined"?"室外 "+totals(0)+" 组 · 室内 "+totals(1)+" 组":"拖动平移 · 滚轮缩放";
+      $("room-source").textContent=three?(source?(room.model.vertices/10000).toFixed(1)+" 万点 · 拖动旋转 · Shift 拖动平移":"历史点云 · 仅查看"):!source?"走廊底图":finish?"修整展示图 · 灰色为未知区域":"原始 SLAM · 仅查看";
+      if (!three || cloud) message("");
       if (!preserve || oldView!==view) fit();
       if (carry && !liveResults()) {selectedExample="";scope="";}
       filter(previous);
+      if(locateUid){
+        const target=scene.objects.find(o=>o.uid===locateUid);
+        locateUid="";
+        if(target){choose(target);centre(target,3)}
+      }
       if (carry && liveResults() && rows.length) {
         if (oldView!==view) focusRows();
         if (picked?.id===previous && oldPage>0 && oldPage<picked.evidence.length) {page=oldPage;evidence();}
       }
       restoreScan();
+      // The index and photos stay usable even while the point cloud is in transit.
+      if (three && !cloud) {
+        const revision=source?(room.model.tileVersion||room.model.sha256):index.revision;
+        const bytes=room.model.tiles && room.version!=="V1.0" ? await tiled(room.model,loading.signal) :
+            await downloadCloud(source?products+source+"/cloud":url("cloud"),
+                                        source?room.model:null,loading.signal);
+        if(request!==epoch) return;
+        if(room.version==="V1.0" && room.model.tiles) splitBase(bytes,room.model);
+        const n=bytes.byteLength/9;
+        if(!Number.isInteger(n)||!n||source && n!==room.model.vertices) throw Error("点云数据与地图不符");
+        cloud={revision,n,pos:new Int16Array(bytes,0,n*3),rgb:new Uint8Array(bytes,n*6)};
+        $("room-locate").disabled=!picked?.xyz;
+        message("");
+        if ((scope || liveResults()) && rows.length) focusRows();
+        else schedule();
+      }
     } catch(e) {
-      if (request===epoch) message(e.message||"地图读取失败，请刷新");
+      if (request===epoch) message(e instanceof TypeError?"地图读取失败，请检查网络后点击刷新":e.message||"地图读取失败，请刷新");
     }
   }
   const pct = value => Number.isFinite(value) ? (value*100).toFixed(1)+"%" : "—";
   const queryBox=$("room-query"), threshold=$("rescan-threshold");
   let scan=null;
-  const canSearch=()=>!offline && source==="combined" && !!scene?.sessions?.[1]?.batch_id;
-  const mapRevision=()=>scene.sessions.map(s=>s.sha256).join(".");
-  const scopeFrames=()=>scope==="outside"?scene.sessions[0].frames:scope==="inside"?scene.sessions[1].frames:scene.frames;
+  const canSearch=()=>!offline && !pinned && source==="combined" && !!scene?.sessions?.length;
+  const totals=zone=>scene.sessions.reduce((sum,group,i)=>sum+((group.area??i)===zone?group.frames:0),0);
+  const mapRevision=()=>scene.searchKey||scene.sessions.map(s=>s.sha256).join(".");
+  const scopeFrames=()=>scope==="outside"?totals(0):scope==="inside"?totals(1):scene.frames;
   const liveResults=()=>canSearch() && scan && selectedExample==="online" && scan.revision===mapRevision();
   async function requestScan(op,data) {
     if (!token) throw Error("正在连接工作台，请稍后重试");
@@ -180,7 +320,7 @@
       return;
     }
     const revision=mapRevision();
-    const task=scan={busy:true,query,scope:scope||"all",threshold:Number(threshold.value),revision,items:[],text:"正在核对原图并连接单卡机…"};
+    const task=scan={busy:true,query,scope:scope||"all",threshold:Number(threshold.value),revision,items:[],text:"正在核对原图并连接重搜服务…"};
     selectedExample="online";filter();
     try {
       let job=resume || await requestScan("start",{query,threshold:task.threshold,revision,scope:task.scope});
@@ -190,8 +330,8 @@
       let failures=0;
       while(job.state!=="done") {
         if(job.error || job.state==="error") throw Error(job.error || "切片检索未完成");
-        const stage=job.state==="locating"?"合并跨帧候选":job.state==="loading"?"单卡机加载模型":
-          job.state==="running"?"单卡机 GPU 切片检测":"检查缓存";
+        const stage=job.state==="locating"?"合并跨帧候选":job.state==="loading"?"正在加载模型":
+          job.state==="running"?"GPU 切片检测":"检查缓存";
         const elapsed=Math.floor((performance.now()-started)/1000);
         const progress=stage+" · "+job.done+" / "+job.total+" 帧 · 已等候 "+Math.floor(elapsed/60)+" 分 "+elapsed%60+" 秒";
         scanStatus(task,failures?"网络暂时中断，正在重连…":task.stopping?"正在停止重搜…":progress);
@@ -204,7 +344,7 @@
         }
       }
       task.items=job.items;
-      task.text=(job.cached===job.total?"已缓存":"单卡机 GPU")+" · "+job.done+" 帧 · "+job.tiles+" 个切片 · "+job.hitFrames+" 帧命中"+
+      task.text=(job.cached===job.total?"已缓存":"GPU 重搜")+" · "+job.done+" 帧 · "+job.tiles+" 个切片 · "+job.hitFrames+" 帧命中"+
         (job.cached?" · 缓存 "+job.cached+" 帧":"")+"\n"+job.sliceOnly+" 个框仅切片命中 · 按最高置信度降序";
     } catch(e) {
       task.error=true;
@@ -267,20 +407,20 @@
     }
     updateControls();
     const online=liveResults();
-    const matches = o => [o.name,o.phrase,o.label,o.id].some(v=>String(v||"").toLowerCase().includes(query));
+    const matches = o => [o.name,o.phrase,o.label,o.id,o.uid].some(v=>String(v||"").toLowerCase().includes(query));
     const list=$("room-list");
     const pool=three && !combined && selectedExample ? scene.examples[selectedExample] :
       online ? scan.items : scene.objects;
     const session=scope==="inside"?1:scope==="outside"?0:null;
     const inScope=o=>!combined || session===null || o.session===session;
     if(combined) {
-      const [outdoor,indoor]=scene.sessions;
+      const indoor=scene.sessions.find((s,i)=>(s.area??i)===1 && s.captures)||{};
       $("room-browse").hidden=session!==1 || !indoor.captures?.length;
       const count=scene.objects.filter(inScope).length;
-      const frames=session===null?scene.frames:scene.sessions[session].frames;
+      const frames=session===null?scene.frames:totals(session);
       $("room-count").textContent=count+(session===1?" 个物体":" 条记录")+" · "+frames+" 组 RGB-D";
-      $("room-help").textContent=session===null?"室外 "+outdoor.frames+" 组 · 室内 "+indoor.frames+" 组":
-        session===1 && indoor.batch_id?indoor.batch_id:"拖动平移 · 滚轮缩放";
+      $("room-help").textContent=scene.compare?"绿 新增 · 橙 移动 · 红 原位置或消失 · 灰 未变":
+        session===null?"室外 "+totals(0)+" 组 · 室内 "+totals(1)+" 组":"拖动平移 · 滚轮缩放";
       $("scene-id").textContent=["室外","室内"][session] || "室外 + 室内";
     }
     rows=pool.filter(o=>inScope(o) && (online || matches(o)));
@@ -308,12 +448,13 @@
     choose(rows.find(o=>o.id===preferred)||rows[0]);
   }
   function centre(item,factor) {
-    if(!item?.xyz || !center.length) return;
+    if(!item?.xyz || !center.length || (view==="three" && !cloud)) return;
     zoom=Math.max(zoom,factor);
     offset=projected(item.xyz).map(a=>-a*baseScale*zoom);
     schedule();
   }
   function focusRows(){
+    if (view==="three" && !cloud) return;
     const pts=rows.map(o=>o.xyz).filter(Boolean);
     if (!pts.length) return;
     // On scene switches the scheduled frame may still have the other view's scale.
@@ -348,7 +489,7 @@
     });
     $("room-name").textContent = item.name+" "+item.id+(source==="combined"?(item.session?" · 室内":" · 室外"):"");
     $("room-position").textContent = item.xyz ? item.xyz.map((p,i)=>"XYZ"[i]+" "+p.toFixed(2)).join("   ")+" m" : "无可靠空间坐标";
-    $("room-locate").disabled = !item.xyz;
+    $("room-locate").disabled = !item.xyz || (view==="three" && !cloud);
     const example = {"鼠标":"mouse","绿色纸巾盒":"tissue","白色保温杯":"thermos"}[selectedExample];
     $("room-full").href = "http://"+location.hostname+":18147/#" + (example ? "sahi-"+example : view+"-"+item.id.slice(1));
     evidence();
@@ -363,7 +504,7 @@
     $("room-prev").disabled = $("room-next").disabled = entries.length < 2;
     if (!entry) return;
     const image = new Image();
-    image.src = offline ? offline.photo(view,entry.frame) : source ? products+source+"/rgb/"+entry.frame+".jpg" :
+    image.src = offline ? offline.photo(view,entry.frame) : source ? assets+"/rgb/"+entry.frame+".jpg" :
       url((view==="three"?"rgb/":"hall/")+entry.frame+".jpg");
     try {
       await image.decode();
@@ -571,8 +712,8 @@
     if(canvas.height!==Math.round(h*ratio))canvas.height=Math.round(h*ratio);
     ctx.setTransform(ratio,0,0,ratio,0,0);
     ctx.clearRect(0,0,w+1,h+1);
-    if(gpu)gpu.layer.hidden=!scene||view!=="three";
-    if (!scene) return;
+    if(gpu)gpu.layer.hidden=!scene||view!=="three"||!cloud;
+    if (!scene || (view==="three" && !cloud)) return;
     const plan = scene.plan;
     let left = plan.left, top = plan.top, dx = plan.width*plan.cell, dy = plan.height*plan.cell;
     if (view==="map") {
@@ -647,7 +788,7 @@
         ctx.fillStyle="#ffc06042";ctx.fill();
       }
       ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);
-      ctx.fillStyle=active?"#ef9308":liveResults()?"#7951bc":o.session?"#1264a5":"#008277";
+      ctx.fillStyle=scene.compare?({new:"#12a368",moved:"#ec8414",missing:"#db3e46"}[o.change]||"#8f9ca7"):active?"#ef9308":liveResults()?"#7951bc":o.session?"#1264a5":"#008277";
       ctx.fill();ctx.lineWidth=active?2:1.6;ctx.strokeStyle=active?"#fff4cc":"#ffffff";ctx.stroke();
     }
     for (const {l,t,width,tag,active} of labels.reverse()) {
@@ -664,7 +805,7 @@
     schedule();
   }
   canvas.onpointerdown = e => {
-    if (!scene || !e.isPrimary) return;
+    if (!scene || !e.isPrimary || (view==="three" && !cloud)) return;
     canvas.setPointerCapture(e.pointerId);
     gesture = {x:e.clientX,y:e.clientY,yaw,tilt,offset};
     if (view==="three" && scene.model.unit_m) {
@@ -732,7 +873,7 @@
   $("room-close").onclick=()=>$("room-dialog").close();
   const captureIndex=$("capture-index");
   function showPair(n) {
-    const part=scene.sessions[1], frames=part.captures;
+    const part=scene.sessions.find(s=>s.captures), frames=part.captures;
     const {frame,date,xy}=frames[n];
     captureIndex.max=frames.length;
     captureIndex.value=n+1;
@@ -740,7 +881,7 @@
     $("capture-info").textContent=part.batch_id+" · "+date+" · X "+xy[0].toFixed(2)+"   Y "+xy[1].toFixed(2)+" m";
     $("capture-prev").disabled=n===0;
     $("capture-next").disabled=n===frames.length-1;
-    const path=kind=>offline?kind+"/"+scene.pictures[frame]:products+source+"/"+kind+"/"+frame+".jpg";
+    const path=kind=>offline?kind+"/"+scene.pictures[frame]:assets+"/"+kind+"/"+frame+".jpg";
     $("capture-color").src=path("rgb");
     $("capture-depth").src=path("depth_preview");
   }
@@ -758,11 +899,23 @@
     if (e.key==="ArrowRight") $("capture-next").click();
   };
   for (const el of document.querySelectorAll("[data-scene]")) el.onclick=()=>load(el.dataset.scene);
+  window.addEventListener("atlas-view",e=>{
+    locateUid=e.detail.uid||"";
+    scope="";selectedExample="";
+    $("room-query").value="";
+    pinned=e.detail.version||""; comparison=e.detail.compare||"";
+    requestedBatch="combined";scan=null;
+    load(e.detail.view||"map",true);
+  });
+  window.addEventListener("atlas-new",()=>{
+    if(!pinned && document.body.dataset.mode==="indoor" && source==="combined" && !scan?.busy)load(view,true);
+  });
+  if($("life-return"))$("life-return").onclick=()=>window.dispatchEvent(new CustomEvent("atlas-view",{detail:{}}));
   new ResizeObserver(schedule).observe(canvas);
   window.addEventListener("workspace-change",e=>{
     if (e.detail==="indoor") {
-      if (!scene || view==="map") load(view);
+      if (!scene || view==="map" || !cloud) load(view);
       else schedule();
-    } else { ++epoch; gesture=null; }
+    } else { ++epoch; loading?.abort(); gesture=null; }
   });
 })();

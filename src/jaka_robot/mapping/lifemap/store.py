@@ -166,7 +166,8 @@ class Store:
         fields='version parent at reason stats layers frames objects points walks batch rollback'.split()
         versions=[{k:d[k] for k in fields if k in d} for d in self.history()]
         for v in versions:
-            v['archived']=(self.root/'synced'/v['version']).exists()
+            saved=self.root/'synced'/v['version']
+            v['archived']=saved.exists() and bool(read(saved).get('tiles'))
         return dict(current=versions[0]['version'],versions=versions,free=shutil.disk_usage(self.home).free)
 
     def review(self,batch,params):

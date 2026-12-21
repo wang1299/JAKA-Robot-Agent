@@ -128,7 +128,20 @@ def graph_items(graph, rows, root, prefix=""):
                 with Image.open(root/"rgb"/Path(row["rgb_path"]).name) as im:
                     checksums[frame]=hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
             if checksums[frame] != obs.get("rgb_sha256"):
-                continue
+                # JPEG decoders may round pixels differently. Keep exact pixel proof.
+                if (frame,"cv") not in checksums:
+                    checksums[frame,"cv"] = ""
+                    try:
+                        import cv2
+                    except ImportError:
+                        pass
+                    else:
+                        path = root/"rgb"/Path(row["rgb_path"]).name
+                        bgr = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                        if bgr is not None:
+                            checksums[frame,"cv"] = hashlib.sha256(bgr[:,:,::-1].tobytes()).hexdigest()
+                if not checksums[frame,"cv"] or checksums[frame,"cv"] != obs.get("rgb_sha256"):
+                    continue
             images[frame]=evidence(row,box)
         label = obj.get("category","")
         name = object_display_name(obj)
@@ -200,6 +213,8 @@ def product(mapping, key):
         choices = []
         if (atlas/"scene.json").is_file():
             choices.append(dict(id="combined",title="室外 + 室内"))
+            if hasattr(mapping, "life"):
+                choices[-1]["version"] = mapping.life.store.head()
             if tour_root(mapping) is not None:
                 choices[-1]["tour"] = True
         for file in sorted(mapping.root.glob("*/boxfusion/scene.json"),reverse=True):
@@ -213,6 +228,9 @@ def product(mapping, key):
     base = atlas if combined else mapping.archives.folder(name)/"boxfusion"
     if not combined and read(base/"job.json")["status"] != "completed":
         raise FileNotFoundError
+    if combined and hasattr(mapping, "life") and part != "cloud":
+        store = mapping.life.store
+        return mapping.life.get(store.head() + "/" + part)
     if part == "cloud" and combined:
         data = (base/"cloud.bin").read_bytes()
         model = read(base/"scene.json")["model"]

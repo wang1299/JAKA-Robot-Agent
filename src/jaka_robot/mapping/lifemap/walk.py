@@ -59,7 +59,7 @@ def build(raw,dest):
         write(block/'prior_camera.json',source)
         if not (dest/(name+'.json')).exists():
             target=dest/'splats'
-            subprocess.run(['/home/admin1/gpu1','v3','--mode','pose','--input_path',str(block),
+            subprocess.run([str(Path.home()/'gpu1'),'v3','--mode','pose','--input_path',str(block),
                             '--output_path',str(target),'--no_cam_align','--resolution','560','350'],check=True,timeout=1500)
             path=target/name
             pred=np.array([e['matrix'] for e in read(path/'cameras.json')['extrinsics']])

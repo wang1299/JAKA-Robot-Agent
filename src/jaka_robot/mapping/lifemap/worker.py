@@ -11,8 +11,8 @@ from PIL import Image
 
 from .common import read, write, encode, digest, require
 
-HOME = Path('/home/admin1')
-GPU = HOME/'jaka-atlas-gpu'
+HOME = Path.home()
+GPU = Path(os.environ.get('JAKA_ATLAS_ROOT') or HOME/'jaka-atlas-gpu')
 ENGINE = HOME/'jaka-map-982'
 HERE = Path(__file__).resolve().parent
 
@@ -80,12 +80,20 @@ def cloud(raw,aligned,dest):
 
 def process(root,batch,ids):
     raw=root/'datasets'/batch/'received_frames'
-    aligned=preview_data(raw,batch,ids) if ids else read(raw.parent/'aligned.json')
     log=root/'logs'/(batch+'.log')
+    if ids:
+        queue=root/'jobs'/batch/'preview.queue'
+        target=queue.with_suffix('.result')
+        with log.open('ab') as f:
+            subprocess.run(['flock','-w','15',str(HOME/'.cache/gpu1.lock'),str(GPU/'atlas-env/bin/python'),
+                            '-Bu','-m','jaka_robot.mapping.lifemap.preview',str(raw),str(queue),str(target)],
+                           cwd=GPU,stdout=f,stderr=subprocess.STDOUT,timeout=150,check=True)
+        return read(target)
+    aligned=read(raw.parent/'aligned.json')
     dest=root/'reconstruction'/batch
     dest.mkdir(exist_ok=True)
     graph=dest/'graph.json'
-    if ids or not graph.exists():
+    if not graph.exists():
         with tempfile.TemporaryDirectory(dir=root/'jobs',prefix='.engine-') as tmp:
             work=Path(tmp)
             try:
@@ -94,10 +102,6 @@ def process(root,batch,ids):
                 if (work/'boxfusion.log').exists():
                     with log.open('ab') as f:
                         f.write((work/'boxfusion.log').read_bytes()[-16000:])
-            if ids:
-                return dict(at=time.time(),frames=ids,items=[
-                    dict(label=str(o.get('category',''))[:70],xyz=o.get('geometry',{}).get('center_world'))
-                    for o in result['objects'].values()][:60])
             write(graph,result)
             write(dest/'replay.json',read(work/'replay_receipt.json'))
     graph_data=read(graph)

@@ -15,11 +15,9 @@ import traceback
 from .common import BATCH, VERSION, HEX, checked, digest, encode, pair_files, read, require, rows, sha, write
 
 RAW = (r'(?:received_frames/(?:rgb/\d+\.\d+\.jpg|depth/\d+\.\d+\.png|depth_preview/\d+\.\d+\.jpg'
-       r'|evidence/\d+\.\d+\.json|metadata.jsonl)|manifest.json|rosbridge.jsonl|slam_trajectory.jsonl'
-       r'|map.png|map.yaml|aligned.json|video/[0-9a-f]{12}/(?:frames.jsonl|depth.zip|rgb.mp4|manifest.json))')
-RELEASE = r'(?:release.json|snapshot.json|changes.json|scene.json|map.png|finished.png|cloud.bin|tour/(?:index.html|[dt]\d{4}[ab]\.bin))'
-RAW, RELEASE = (s.replace('.json',r'\.json').replace('map.png',r'map\.png').replace('map.yaml',r'map\.yaml')
-                .replace('depth.zip',r'depth\.zip').replace('rgb.mp4',r'rgb\.mp4') for s in (RAW,RELEASE))
+       r'|evidence/\d+\.\d+\.json|metadata\.jsonl)|manifest\.json|rosbridge\.jsonl|slam_trajectory\.jsonl'
+       r'|map\.png|map\.yaml|aligned\.json|video/[0-9a-f]{12}/(?:frames\.jsonl|depth\.zip|rgb\.mp4|manifest\.json))')
+RELEASE = r'(?:release\.json|snapshot\.json|changes\.json|review\.json|scene\.json|map\.png|finished\.png|cloud\.bin|tour/(?:index\.html|[dt]\d{4}[ab]\.bin))'
 CHUNK = 1024*1024
 
 
@@ -28,7 +26,7 @@ class Archive:
         self.root = Path(root)
         self.reserve = reserve
         self.lock = threading.RLock()
-        for folder in ('datasets','maps','reconstruction','logs','sahi','object_memory','jobs'):
+        for folder in ('datasets','maps','reconstruction','logs','sahi','object_memory','jobs','tiles'):
             (self.root/folder).mkdir(parents=True,exist_ok=True)
 
     def dispatch(self, data):
@@ -38,11 +36,13 @@ class Archive:
                 return dict(archive='JAKA-Data-v1', free=shutil.disk_usage(self.root).free)
             if op in ('put','offset'):
                 kind = data['kind']
-                require(kind in ('datasets','maps'), '未知归档类型')
+                require(kind in ('datasets','maps','tiles'), '未知归档类型')
                 name = checked(data['id'], BATCH if kind=='datasets' else VERSION)
-                key = checked(data['key'], RAW if kind=='datasets' else RELEASE)
+                key = checked(data['key'], {'datasets':RAW,'maps':RELEASE,'tiles':HEX}[kind])
                 require('..' not in key and '\\' not in key, '路径异常')
-                folder = self.root/kind/name
+                folder = self.root/kind if kind=='tiles' else self.root/kind/name
+                if kind=='tiles':
+                    require(key==data['sha'],'点云地址与内容不一致')
                 dest = folder/key
                 require(dest.resolve().is_relative_to((self.root/kind).resolve()), '路径无效')
                 size = data['size']
@@ -54,6 +54,8 @@ class Archive:
                 require(not (folder/'ARCHIVED.json').exists(), '已封存，不允许追加')
                 tmp = dest.with_name('.'+dest.name+'.'+expected+'.part')
                 pos = tmp.stat().st_size if tmp.exists() else 0
+                if op=='put' and data['offset']!=pos and pos<size:
+                    return dict(offset=pos)
                 if op=='offset' and pos<size:
                     return dict(offset=pos)
                 if pos<size:
@@ -158,6 +160,10 @@ class Archive:
                 '地图版本校验失败')
         doc=read(base/'release.json')
         require(doc['version']==v, '版本不一致')
+        for tile in doc['tiles'].values():
+            key=checked(tile['sha256'],HEX)
+            file=self.root/'tiles'/key
+            require(file.stat().st_size==tile['vertices']*9 and digest(file)==key,'点云分块不完整')
         index=doc['index']
         for batch in index:
             b=self.root/'datasets'/checked(batch['id'],BATCH)
@@ -167,8 +173,9 @@ class Archive:
         write(self.root/'sahi'/(key+'.json'),index)
         if (base/'changes.json').is_file():
             write(self.root/'object_memory'/(v+'.json'),read(base/'changes.json'))
-        write(base/'ARCHIVED.json',dict(files=files,search=key))
-        return dict(search=key)
+        tiles=sha(encode(doc['tiles']))
+        write(base/'ARCHIVED.json',dict(files=files,search=key,tiles=tiles))
+        return dict(search=key,tiles=tiles)
 
     def start(self, handler):
         def loop():

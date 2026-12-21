@@ -30,16 +30,20 @@ def _call(path, body=None):
 GPU_TOKEN = Path.home()/".config"/"jaka-atlas-gpu.token"
 
 
+def _gpu_host():
+    return os.environ.get("ATLAS_GPU", "").strip()
+
+
 def _gpu_call(operation, data):
     # Direct tailnet connection only. Do not honour system HTTP proxies or redirects.
-    host = os.environ.get("ATLAS_GPU", "").strip()
+    host = _gpu_host()
     if not host:
         raise ValueError("请在树莓派配置 ATLAS_GPU 检索服务器地址")
     client = HTTPConnection(host, 18476, timeout=8)
     try:
         secret = GPU_TOKEN.read_text(encoding="ascii").strip()
         if not re.fullmatch("[0-9a-f]{64}",secret):
-            raise ValueError("单卡机检索配置无效")
+            raise ValueError("GPU 检索配置无效")
         client.request("POST", "/"+operation, json.dumps(data,ensure_ascii=False).encode(),
                        {"Content-Type":"application/json","Authorization":"Bearer "+secret})
         response=client.getresponse()
@@ -53,27 +57,46 @@ def _gpu_call(operation, data):
         client.close()
 
 
-def _gpu_context(folder,revision,scope):
+def _gpu_context(folder,revision,scope,store=None):
     raw=(folder/"scene.json").read_bytes()
     scene=json.loads(raw)
+    recipe=None
+    if store:
+        doc=store.release(store.head())
+        if doc["index"]:
+            from jaka_robot.mapping.lifemap.common import encode,sha as key_hash
+            recipe=key_hash(encode(doc["index"]))
+            if not (store.root/"synced"/doc["version"]).exists():
+                raise ValueError("增量检索索引正在同步，请稍后再试")
     sessions=scene["sessions"]
     allowed={"all":(0,1),"inside":(1,),"outside":(0,)}
-    if scope not in allowed or revision!=".".join(s["sha256"] for s in sessions):
+    expected=recipe or ".".join(s["sha256"] for s in sessions)
+    if scope not in allowed or revision!=expected:
         raise ValueError("检索范围或地图版本已变更，请刷新")
-    outdoor=sessions[0]["frames"]
-    if len(sessions)!=2 or len(scene["pictures"])!=outdoor+sessions[1]["frames"]:
+    if len(scene["pictures"])!=sum(s["frames"] for s in sessions):
         raise ValueError("地图照片数量不匹配")
     sha=sha256(raw)
     captures={}
+    areas=[s.get("area",i) for i,s in enumerate(sessions) for _ in range(s["frames"])]
     for i,name in enumerate(scene["pictures"]):
         if not re.fullmatch(r"\d+\.\d+\.jpg",name):
             raise ValueError("原图名称无效")
         sha.update(sha256((folder/"rgb"/name).read_bytes()).digest())
-        session=int(i>=outdoor)
+        session=areas[i]
         if session in allowed[scope]:
             stamp=datetime.fromtimestamp(float(name[:-4]),timezone(timedelta(hours=8)))
             captures[i]=dict(frame=i,session=session,date=stamp.strftime("%Y-%m-%d %H:%M:%S"))
-    return sha.hexdigest(),sha256(raw).digest(),captures
+    source=sha.hexdigest()
+    if recipe:
+        source=sha256((source+recipe).encode()).hexdigest()
+        i=len(areas)
+        for entry in doc["index"]:
+            for row in json.loads((store.directory(entry["id"])/"aligned.json").read_bytes())["rows"]:
+                if entry["area"] in allowed[scope]:
+                    stamp=datetime.fromtimestamp(row["timestamp"],timezone(timedelta(hours=8)))
+                    captures[i]=dict(frame=i,session=entry["area"],date=stamp.strftime("%Y-%m-%d %H:%M:%S"))
+                i+=1
+    return source,sha256(raw).digest(),captures
 
 
 def _context(folder, revision):
@@ -140,7 +163,8 @@ class AtlasSearch:
         self.job = None
 
     def request(self, mapping, operation, params):
-        folder = mapping.root.parent/"atlas"
+        store=getattr(getattr(mapping,"life",None),"store",None)
+        folder = store.base if store else mapping.root.parent/"atlas"
         with self.lock:
             if operation == "start":
                 query, threshold = params.get("query"), params.get("threshold", .5)
@@ -151,9 +175,13 @@ class AtlasSearch:
                 gpu = "scope" in params or GPU_TOKEN.is_file()
                 if gpu:
                     scope=params.get("scope","all")
-                    source,digest,captures=_gpu_context(folder,params.get("revision"),scope)
+                    current=store.head() if store else None
+                    source,digest,captures=_gpu_context(folder,params.get("revision"),scope,store)
                     transform=np.eye(4)  # Both sessions are already in chassis SLAM coordinates.
-                    result=_gpu_call("start",dict(scope=scope,query=query.strip(),threshold=threshold,source=source))
+                    payload=dict(scope=scope,query=query.strip(),threshold=threshold,source=source)
+                    if store and store.release(current)["index"]:
+                        payload["index"]=params["revision"]
+                    result=_gpu_call("start",payload)
                 else:
                     source, digest, captures, transform = _context(folder, params.get("revision"))
                     if _call("current").get("id"):
@@ -164,6 +192,7 @@ class AtlasSearch:
                     raise ValueError("检索服务返回无效任务")
                 handle = secrets.token_hex(16)
                 self.job = (handle, uid, digest, captures, transform, gpu, source)
+                self.version = current if gpu else None
             else:
                 if not self.job or self.job[0] != params.get("handle"):
                     raise ValueError("任务已结束或被替换，请重新检索")
@@ -174,9 +203,11 @@ class AtlasSearch:
                     return _call("stop/" + uid, {})
                 if operation != "status":
                     raise ValueError("无效的检索操作")
+                if gpu and store and store.head()!=self.version:
+                    raise ValueError("地图版本已切换，请重新检索")
                 result = _gpu_call("status",dict(id=uid)) if gpu else _call("status/" + uid)
             if gpu and (result.get("source")!=source or result.get("engine")!="gpu"):
-                raise ValueError("单卡机检索源不匹配")
+                raise ValueError("GPU 检索源不匹配")
             if result["id"] != uid or result["total"] != len(captures):
                 raise ValueError("检索任务或照片数量不匹配")
             reply = {k: result[k] for k in ("state", "done", "total", "cached", "engine", "phrase",
