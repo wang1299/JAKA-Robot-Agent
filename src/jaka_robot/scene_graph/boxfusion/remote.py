@@ -63,6 +63,11 @@ def main():
             (str(fusion), str(repo), os.environ.get("PYTHONPATH", ""))),
             "JAKA_BOXFUSION_BUILD_DIR": str(engine_work),
             "BOXFUSION_ATTENTION_CHECK": str(job / "attention-check.json")}
+        if os.environ.get("JAKA_ARCHIVE_REPLAY") == "1":
+            from replay_delivery import prepare_plan, validate_receipt
+            plan = prepare_plan(verified, job/"replay_plan.json")
+            env.update(BOXFUSION_REPLAY_PLAN=str(job/"replay_plan.json"),
+                       BOXFUSION_REPLAY_RECEIPT=str(job/"replay_receipt.json"))
         if device == "cpu":
             env.update(OMP_NUM_THREADS="8", MKL_NUM_THREADS="8")
         demo_args = [
@@ -98,6 +103,8 @@ def main():
             finally:
                 for process in (sender, demo):
                     update_map._terminate_process(process, 10)
+        if os.environ.get("JAKA_ARCHIVE_REPLAY") == "1":
+            validate_receipt(plan, json.loads((job/"replay_receipt.json").read_bytes()), complete=True)
         baseline = load_and_validate_scene_graph(graph)
         load_and_validate_scene_graph(output / "zmq_scene_graph.archive.json", allow_dangling_relationships=True)
         if baseline.get("coordinate_frame_id") not in (None, info["coordinate_frame_id"]):

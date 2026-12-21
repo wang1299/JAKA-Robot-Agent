@@ -26,6 +26,21 @@ SCOPES = {'all': (0,1), 'inside': (1,), 'outside': (0,)}
 ACTIVE = ('loading','running','locating','checking','stopping')
 LOCK = threading.Lock()
 JOB = {}
+ARCHIVE = None
+INDEX = ""
+BASE = None
+
+
+def select_version(key):
+    global RECORDS, SOURCE, INDEX
+    if key == INDEX:
+        return
+    from jaka_robot.mapping.lifemap.search import records_for
+    if not ARCHIVE and key:
+        raise ValueError('未开启增量归档')
+    RECORDS, SOURCE = records_for(ARCHIVE.root if ARCHIVE else None,key,*BASE)
+    INDEX = key
+
 CANCEL = threading.Event()
 
 
@@ -126,7 +141,7 @@ def results(pred,query,threshold,phrase):
             continue
         row=RECORDS[i]
         session=row['session']
-        k=SCENE['sessions'][session]['camera']
+        k=row.get('camera') or SCENE['sessions'][session]['camera']
         with Image.open(ATLAS/row['depth_path']) as img:
             if img.size!=(k['W'],k['H']) or img.mode not in ('I','I;16'):
                 raise ValueError('Uncalibrated depth')
@@ -167,7 +182,8 @@ def infer(indices,phrase,folder):
         data=detector.detect(model,ATLAS/RECORDS[i]['rgb_path'],phrase)
         if data['tiles']!=6:
             raise ValueError('Incorrect tiling')
-        path=folder/f'{i}.json'
+        path=(folder/f'{i}.json' if i<len(BASE[0]) else
+              folder/(sha256(Path(RECORDS[i]['rgb_path']).read_bytes()).hexdigest()+'.json'))
         tmp=path.with_suffix('.partial')
         tmp.write_text(json.dumps(data,allow_nan=False))
         tmp.replace(path)
@@ -177,11 +193,16 @@ def infer(indices,phrase,folder):
 def process(query,phrase,threshold,ids):
     start=time.monotonic()
     try:
-        folder=ROOT/'cache'/sha256((SOURCE+VERSION+phrase).encode()).hexdigest()
+        folder=ROOT/'cache'/sha256((BASE[1]+VERSION+phrase).encode()).hexdigest()
+        def location(i):
+            if i<len(BASE[0]):
+                return folder/f'{i}.json'
+            # Reuse results for unchanged frames even after a rollback or different review.
+            return folder/(sha256(Path(RECORDS[i]['rgb_path']).read_bytes()).hexdigest()+'.json')
         folder.mkdir(parents=True,exist_ok=True)
         pred={}
         for i in ids:
-            path=folder/f'{i}.json'
+            path=location(i)
             if path.exists():
                 pred[i]=json.loads(path.read_bytes())
         missing=[i for i in ids if i not in pred]
@@ -192,7 +213,7 @@ def process(query,phrase,threshold,ids):
             with subprocess.Popen([sys.executable, '-u', str(PROJECT_ROOT / 'main.py'), 'retrieval', '--worker'],
                                   stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
                 try:
-                    proc.stdin.write(json.dumps([missing,phrase,folder.name])+'\n')
+                    proc.stdin.write(json.dumps([missing,phrase,folder.name,INDEX])+'\n')
                     proc.stdin.close()
                     for line in proc.stdout:
                         if CANCEL.is_set():
@@ -203,7 +224,7 @@ def process(query,phrase,threshold,ids):
                         i=info['frame']
                         if i not in missing or i in pred:
                             raise ValueError('unexpected frame')
-                        pred[i]=json.loads((folder/f'{i}.json').read_bytes())
+                        pred[i]=json.loads(location(i).read_bytes())
                         update(done=len(pred),state='running',peakMiB=info['peak'])
                     if proc.wait() or len(pred)!=len(ids):
                         raise RuntimeError('GPU worker failed')
@@ -227,6 +248,7 @@ def request(path,data):
         if path=='/start':
             if JOB.get('state') in ACTIVE:
                 raise ValueError('单卡机正在检索，请等当前任务完成')
+            select_version(data.get('index',''))
             if data.get('source')!=SOURCE:
                 raise ValueError('单卡机与工作台地图或原图不一致，请重新同步')
             scope=data.get('scope')
@@ -263,13 +285,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=1024:
+            if not 0<n<=(3*1024*1024 if self.path=='/archive' else 4096):
                 raise ValueError('请求过长')
             data=json.loads(self.rfile.read(n))
             if not isinstance(data,dict):
                 raise ValueError('请求格式错误')
-            result=request(self.path,data)
+            if self.path=='/archive' and ARCHIVE:
+                result=ARCHIVE.dispatch(data)
+            else:
+                result=request(self.path,data)
             code=200
+        except (KeyError,IndexError,OSError):
+            traceback.print_exc()
+            result={'error':'归档数据尚未就绪或存储异常'}
+            code=409
         except (ValueError,TypeError) as exc:
             result=dict(error=str(exc)[:140])
             code=409
@@ -283,14 +312,22 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     import argparse
-    global SCENE, RECORDS, SOURCE, META, VERSION, AUTH, PI
+    global SCENE, RECORDS, SOURCE, META, VERSION, AUTH, PI, ARCHIVE, BASE
     parser = argparse.ArgumentParser(description="SAHI GPU search for a registered atlas")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     SCENE,RECORDS,SOURCE,META=load_scene()
+    BASE=(RECORDS,SOURCE)
+    if os.getenv('JAKA_ARCHIVE'):
+        from jaka_robot.mapping.lifemap.archive import Archive
+        ARCHIVE=Archive(os.environ['JAKA_ARCHIVE'])
     if args.worker:
-        ids,phrase,key=json.loads(sys.stdin.readline())
+        import fcntl
+        gpu_lock=open(Path.home()/'.cache/gpu1.lock','a')
+        fcntl.flock(gpu_lock,fcntl.LOCK_EX)
+        ids,phrase,key,recipe=json.loads(sys.stdin.readline())
+        select_version(recipe)
         infer(ids,phrase,ROOT/'cache'/key)
     else:
         VERSION=sha256(Path(__file__).with_name('detector.py').read_bytes()+WEIGHTS.read_bytes()).hexdigest()
@@ -298,6 +335,9 @@ def main():
         if len(AUTH)!=71:
             raise ValueError('Invalid token')
         PI=os.environ['ATLAS_PI']
+        if ARCHIVE:
+            from jaka_robot.mapping.lifemap.worker import process as reconstruct
+            ARCHIVE.start(reconstruct)
         print('Ready',len(RECORDS),SOURCE,META,flush=True)
         ThreadingHTTPServer((os.environ['ATLAS_GPU'],18476),Handler).serve_forever()
 
