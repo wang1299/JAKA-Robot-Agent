@@ -100,7 +100,16 @@ class Store:
     def commit(self,stage,doc):
         v=doc['version']
         write(stage/'release.json',doc)
-        os.rename(stage,self.maps/v)
+        # A Windows indexer may briefly hold the freshly written manifest.
+        # Keep the rename atomic and never replace a directory that already exists.
+        for attempt in range(5):
+            try:
+                os.rename(stage,self.maps/v)
+                break
+            except PermissionError:
+                if os.name!='nt' or attempt==4 or (self.maps/v).exists():
+                    raise
+                time.sleep(.04 * 2**attempt)
         write(self.pointer,dict(version=v))
 
     def objects(self,v):
