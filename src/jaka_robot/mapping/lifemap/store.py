@@ -230,6 +230,8 @@ class Store:
                 require(params.get('confirmed') is True,'请确认配准与更新范围')
                 choices=params['choices']
                 require(isinstance(choices,list) and len(choices)==len(review['options']),'审核条目不完整')
+                names=params.get('names',['']*len(choices))
+                require(isinstance(names,list) and len(names)==len(choices),'名称与审核条目不一致')
                 assigned=set()
                 for n,(change,decision) in enumerate(zip(review['options'],choices)):
                     if decision=='skip':
@@ -246,7 +248,9 @@ class Store:
                         if decision=='new':
                             uid='OBJ-'+sha((batch+':'+candidate['id']).encode())[:16]
                             require(uid not in objects,'重复物体')
-                            old=dict(id=uid,uid=uid,name=candidate['name'],label=candidate['label'],observations=0,evidence=[])
+                            require(isinstance(names[n],str) and len(names[n])<=64,'请使用 64 个字符以内的名称')
+                            name=names[n].strip() or candidate['name']
+                            old=dict(id=uid,uid=uid,name=name,label=candidate['label'],observations=0,evidence=[])
                         else:
                             uid=decision
                             require(uid in objects and uid not in assigned,'同一物体不能重复更新')
@@ -271,7 +275,7 @@ class Store:
                     doc['layers']['tour']=layer('G',v)
                 if raster:
                     self.raster(batch,t,stage,doc,v)
-                write(stage/'review.json',dict(proposal=review,choices=choices,registration=item))
+                write(stage/'review.json',dict(proposal=review,choices=choices,names=names,registration=item))
             changes=difference(before,after)
             if changes and not rollback:
                 doc['layers']['objects']=layer('O',v)

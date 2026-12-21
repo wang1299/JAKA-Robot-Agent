@@ -1,11 +1,13 @@
 """HTTP integration. No operation invokes navigation or deletes a recording."""
 import base64
+from io import BytesIO
 from pathlib import Path
 import re
 import threading
 import time
 
 from PIL import Image
+import numpy as np
 
 from .common import BATCH, VERSION, HEX, checked, digest, encode, read, rows, require, write
 from .store import Store
@@ -42,7 +44,9 @@ class Service:
             if (job/'last_error').exists():
                 item.update(read(job/'last_error'))
             scans.append(item)
-        return dict(result,connection=self.sync.state,scans=scans)
+        baseline=s.root/'baseline'
+        return dict(result,connection=self.sync.state,scans=scans,
+                    baseline=s.original['frames'] if (baseline/'metadata.jsonl').exists() else 0)
 
     def get(self,key):
         s=self.store
@@ -50,6 +54,27 @@ class Service:
             return encode(d),'application/json; charset=utf-8'
         if key=='status':
             return json_result(self.status())
+        m=re.fullmatch(r'baseline/(frame|rgb|depth|depth_preview)/(\d+)',key)
+        if m:
+            kind,num=m[1],int(m[2])
+            folder=s.root/'baseline'
+            row=rows(folder/'metadata.jsonl')[num]
+            name=s.original['pictures'][num]
+            require(row['frame_id']==num and row['rgb_path']=='rgb/'+name and
+                    row['coordinate_frame_id']==s.original['coordinate'],'基线索引不匹配')
+            if kind=='frame':
+                return json_result(row)
+            if kind=='rgb':
+                return (s.base/'rgb'/name).read_bytes(),'image/jpeg'
+            file=folder/'depth'/Path(name).with_suffix('.png').name
+            if kind=='depth':
+                return file.read_bytes(),'image/png'
+            with Image.open(file) as im:
+                depth=np.asarray(im,dtype=float)
+            gray=np.where(depth>0,np.clip(255-depth/24,10,255),0).astype('uint8')
+            out=BytesIO()
+            Image.fromarray(gray).save(out,'JPEG',quality=88)
+            return out.getvalue(),'image/jpeg'
         if key=='objects':
             pool={o['uid']:o for o in s.objects(s.head())}
             for release in s.history():
@@ -84,7 +109,7 @@ class Service:
                 name='map.png' if part=='raw.png' else 'finished.png'
                 return (s.maps/s.release(v)['raster']/name).read_bytes(),'image/png'
             return s.picture(s.release(v),int(Path(part).stem),part.split('/')[0]).read_bytes(),'image/jpeg'
-        m=re.fullmatch(r'batch/('+BATCH+r')/(plan|raw|frame/\d+|rgb/\d+|depth_preview/\d+|walk|walk/[td]\d+[ab]\.bin)',key)
+        m=re.fullmatch(r'batch/('+BATCH+r')/(plan|raw|frame/\d+|rgb/\d+|depth/\d+|depth_preview/\d+|walk|walk/[td]\d+[ab]\.bin)',key)
         if m:
             name,part=m.groups()
             folder=s.batch(name)
@@ -103,6 +128,9 @@ class Service:
             row=rows(raw/'metadata.jsonl')[int(index)]
             if kind=='frame':
                 return json_result(row)
+            if kind=='depth':
+                file=checked(Path(row['depth_path']).name,r'\d+\.\d+\.png')
+                return (raw/kind/file).read_bytes(),'image/png'
             file=checked(Path(row['rgb_path']).name,r'\d+\.\d+\.jpg')
             return (raw/kind/file).read_bytes(),'image/jpeg'
         raise FileNotFoundError()

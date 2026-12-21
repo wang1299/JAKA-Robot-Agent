@@ -21,7 +21,8 @@ BATCH = "20261001-000001-abcdef"
 
 class Versions(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
+        # The default Windows sandbox TEMP path can exceed MAX_PATH with SHA filenames.
+        tmp = TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name)
         self.archive = Archive(home / "server", reserve=0)
@@ -163,3 +164,34 @@ class Versions(unittest.TestCase):
         self.assertEqual(missing(),[])
         Image.fromarray(np.zeros((64,64),np.uint16)).save(self.raw/"depth/2.0.png")
         self.assertEqual(missing(),[])
+
+    def test_baseline_depth_browser_is_read_only(self):
+        folder = self.s.root/"baseline"
+        meta = dict(self.rows[0],rgb_path="rgb/1.0.jpg",depth_path="depth/1.0.png",
+                    coordinate_frame_id="world")
+        write(folder/"metadata.jsonl",encode(meta))
+        original = (self.raw/"depth/2.0.png").read_bytes()
+        write(folder/"depth/1.0.png",original)
+        web = Service.__new__(Service)
+        web.store = self.s
+        self.assertEqual(web.get("baseline/depth/0"),(original,"image/png"))
+        self.assertEqual(web.get("baseline/depth_preview/0")[1],"image/jpeg")
+        self.assertEqual(json.loads(web.get("baseline/frame/0")[0])["frame_id"],0)
+        self.assertEqual(web.get("batch/"+BATCH+"/depth/0")[0],original)
+        with self.assertRaises(FileNotFoundError):
+            web.get("baseline/depth/../0")
+
+    def test_new_name_and_hidden_object_history(self):
+        write(self.job/"status.json",dict(state="done",sha="a"*64,frames=3,tiles=[]))
+        item = dict(id="A",name="箱子",label="box",xyz=[2.,0,1],
+                    evidence=[dict(frame=i,box=[20,20,40,40]) for i in range(3)])
+        write(self.job/"observations.json",[item])
+        p = self.s.review(BATCH,dict(base="V1.0"))
+        self.assertEqual([x["kind"] for x in p["options"]],["new","missing"])
+        self.s.publish(dict(base="V1.0",batch=BATCH,key=p["key"],choices=["new","retire"],
+                            names=["墙面开关",""],confirmed=True,cloud=False))
+        self.assertEqual(self.s.objects("V1.1")[0]["name"],"墙面开关")
+        web = Service.__new__(Service)
+        web.store = self.s
+        self.assertEqual(len(json.loads(web.get("objects")[0])),2)
+        self.assertEqual(json.loads(web.get("memory/OBJ-00001")[0])[0]["viewVersion"],"V1.0")

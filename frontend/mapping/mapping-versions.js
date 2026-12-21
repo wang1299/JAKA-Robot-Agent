@@ -115,7 +115,10 @@
   const path=id=>api+"batch/"+id+"/";
   function scans(){
     const current=new Set(info.versions[0].walks);
-    if(!info.scans.length)body.append(card(note("尚无采集记录。")));
+    if(page===5 && info.baseline)body.append(card(box("lv-row",el("h3","V1.0 · 室外与室内联合采集"),tag("基线")),
+      note(info.baseline+" 组 RGB-D 与相机位姿 · 深度预览中近处较亮，黑色表示无有效深度。"),
+      btn("逐帧查看",()=>frames({batch:"V1.0",frames:info.baseline}))));
+    if(!info.scans.length && !body.children.length)body.append(card(note("尚无采集记录。")));
     for(const s of info.scans){
       if(page===2 && !["failed","partial","done"].includes(s.state))continue;
       const n=s.frames||0,u=s.uploaded||0;
@@ -146,18 +149,24 @@
   function frames(s){
     page=-1;body.replaceChildren();
     let n=0;
+    const base=s.batch==="V1.0"?api+"baseline/":path(s.batch);
+    const original=link("原始深度 PNG",""),color=link("彩色原图",""),pose=link("位姿 JSON","");
     const rgb=el("img"),depth=el("img"),detail=note(""),range=el("input");
     range.type="range";range.min=1;range.max=s.frames;range.value=1;range.style.width="min(42vw,600px)";
     async function go(i){
       n=Math.max(0,Math.min(s.frames-1,i));range.value=n+1;
-      rgb.src=path(s.batch)+"rgb/"+n;depth.src=path(s.batch)+"depth_preview/"+n;
-      const row=await call("batch/"+s.batch+"/frame/"+n);
-      if(+range.value===row.frame_id+1)detail.textContent=(n+1)+" / "+s.frames+" · "+time(row.timestamp)+
-        " · X "+row.chassis_xyz[0].toFixed(3)+" m · Y "+row.chassis_xyz[1].toFixed(3)+" m · 朝向 "+(row.chassis_xyz[2]*180/Math.PI).toFixed(1)+"°";
+      color.href=rgb.src=base+"rgb/"+n;depth.src=base+"depth_preview/"+n;
+      original.href=base+"depth/"+n;pose.href=base+"frame/"+n;
+      const at=n,row=await call(base.slice(api.length)+"frame/"+n);
+      const p=row.chassis_xyz,xyz=row.pose_4x4.slice(0,3).map(r=>r[3]);
+      if(at===n)detail.textContent=(n+1)+" / "+s.frames+" · "+time(row.timestamp)+
+        (p?" · 底盘 X "+p[0].toFixed(3)+" m · Y "+p[1].toFixed(3)+" m · 朝向 "+(p[2]*180/Math.PI).toFixed(1)+"°":
+          " · "+(row.session?"室内":"室外")+" · 相机 XYZ "+fmt(xyz));
     }
     range.onchange=()=>safe(()=>go(+range.value-1));
     body.append(card(el("h3",s.batch),box("lv-grid",box("",note("彩色原图"),rgb),box("",note("深度预览"),depth)),detail,
-      box("lv-tools",btn("上一组",()=>go(n-1)),range,btn("下一组",()=>go(n+1)),btn("返回记录",()=>show(5)))));
+      box("lv-tools",btn("上一组",()=>go(n-1)),range,btn("下一组",()=>go(n+1)),btn("返回记录",()=>show(5))),
+      box("lv-tools",color,original,pose)));
     return go(0);
   }
   async function align(s){
@@ -210,7 +219,7 @@
   }
   function review(d){
     body.replaceChildren(card(el("h2","审核 · "+d.batch),note("默认保留旧地图。只有明确选中的物体变化会写入新版本。单帧记录需要补扫。")));
-    const old=new Map(d.prior.map(o=>[o.uid,o])),choices=[];
+    const old=new Map(d.prior.map(o=>[o.uid,o])),choices=[],names=[];
     for(const c of d.options){
       const item=c.item;
       const opts=[["skip","暂不处理"]];
@@ -224,8 +233,11 @@
         }
       }
       const select=pick(opts);choices.push(select);
+      const rename=el("input");rename.placeholder="新增名称 · "+item.name;rename.maxLength=64;
+      rename.setAttribute("aria-label","新增物体名称，留空沿用模型名称");names.push(rename);
       const photos=box("lv-photos"),prior=note("");
       function render(){
+        rename.hidden=select.value!=="new";
         const prev=old.get(select.value)||old.get(c.target);
         prior.textContent=prev?"原位置 · "+prev.name+" "+prev.id+" · "+fmt(prev.xyz)+" · 最右为旧图":"";
         photos.replaceChildren(...item.evidence.slice(0,3).map(e=>photo(path(d.batch)+"rgb/"+e.frame,e.box)));
@@ -235,14 +247,14 @@
       }
       select.onchange=render;render();
       const row=card(box("lv-row",box("lv-choices",tag(labels[c.kind]),el("strong",item.name),
-        note(fmt(item.xyz)+" · "+item.evidence.length+" 次观测"+(c.weak?" · 单帧暂存":""))),select),prior,photos);
+        note(fmt(item.xyz)+" · "+item.evidence.length+" 次观测"+(c.weak?" · 单帧暂存":""))),box("lv-choices",rename,select)),prior,photos);
       row.className="lv-review "+c.kind;body.append(row);
     }
     const cloud=check("合并局部点云",true),raster=check("更新工作台 SLAM 底图（主版本）"),ack=check("已核对配准和以上选择");
     body.append(box("lv-row lv-sticky",box("lv-choices",cloud,raster,ack),btn("审核并发布",()=>{
       if(!ack.firstChild.checked)throw Error("请先核对配准与选择");
       const answers=choices.map(o=>o.value);
-      return publish({batch:d.batch,key:d.key,base:d.base,cloud:cloud.firstChild.checked,raster:raster.firstChild.checked,choices:answers},
+      return publish({batch:d.batch,key:d.key,base:d.base,cloud:cloud.firstChild.checked,raster:raster.firstChild.checked,choices:answers,names:names.map(e=>e.value.trim())},
         "发布 "+answers.filter(v=>v!=="skip").length+" 条物体变更并收录本批图像？");
     },"primary")));body.scrollTop=0;
   }
