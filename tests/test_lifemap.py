@@ -195,3 +195,48 @@ class Versions(unittest.TestCase):
         web.store = self.s
         self.assertEqual(len(json.loads(web.get("objects")[0])),2)
         self.assertEqual(json.loads(web.get("memory/OBJ-00001")[0])[0]["viewVersion"],"V1.0")
+
+    def test_periodic_snapshots_and_independent_layers(self):
+        self.sync.versions()
+        original = self.s.release("V1.0")
+        for i in range(1,12):
+            batch = "20261001-%06d-abcd12" % i
+            root = self.s.directory(batch)
+            write(root/"aligned.json", self.aligned)
+            write(root/"status.json",dict(state="done",sha="c"*64,frames=3,tiles=[]))
+            write(root/"observations.json",[])
+            # Invalid depth is not evidence that the object has disappeared.
+            for row in self.rows:
+                path = self.s.batch(batch)/"received_frames"/row["depth_path"]
+                path.parent.mkdir(parents=True,exist_ok=True)
+                Image.fromarray(np.zeros((64,64),np.uint16)).save(path)
+            base = self.s.head()
+            proposal = self.s.review(batch,dict(base=base))
+            self.assertFalse(proposal["options"])
+            self.s.publish(dict(base=base,batch=batch,key=proposal["key"],choices=[],
+                                confirmed=True,cloud=False))
+        reopened = Store(self.s.home)
+        self.assertTrue((reopened.maps/"V1.10/snapshot.json").exists())
+        self.assertFalse((reopened.maps/"V1.11/snapshot.json").exists())
+        self.assertEqual(reopened.objects("V1.11"),reopened.objects("V1.0"))
+        self.assertEqual(reopened.release("V1.11")["layers"],dict(original["layers"],search="I1.11"))
+        self.assertEqual(reopened.scene("V1.11")["frames"],34)
+        self.assertEqual(len(reopened.scene("V1.11")["sessions"]),12)
+
+    def test_raster_major_version_never_changes_original(self):
+        before = digest(self.s.base/"map.png")
+        write(self.job/"status.json",dict(state="done",sha="b"*64,frames=3,tiles=[]))
+        write(self.job/"observations.json",[])
+        image = Image.new("L",(64,64),205)
+        image.paste(0,(2,10,61,12))
+        image.save(self.raw.parent/"map.png")
+        p = self.s.review(BATCH,dict(base="V1.0"))
+        self.s.publish(dict(base="V1.0",batch=BATCH,key=p["key"],confirmed=True,cloud=False,
+                            raster=True,choices=["skip"]*len(p["options"])))
+        self.assertEqual(self.s.head(),"V2.0")
+        self.assertEqual(self.s.release("V2.0")["layers"]["slam"],"S2.0")
+        self.assertEqual(digest(self.s.base/"map.png"),before)
+        self.assertNotEqual(digest(self.s.maps/"V2.0/map.png"),before)
+        with Image.open(self.s.maps/"V2.0/map.png") as result:
+            self.assertEqual(result.getpixel((15,11)),0)
+            self.assertEqual(result.getpixel((15,40)),255)
