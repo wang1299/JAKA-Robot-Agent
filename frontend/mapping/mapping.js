@@ -90,6 +90,7 @@ function paint() {
     drawing.imageSmoothingEnabled = false;
     drawing.drawImage(map.image, left, top, width * resolution * px, height * resolution * px);
   }
+  if (run && transform) drawQuality(project,px);
   desk.drawLaser(drawing,project,position,$("layer-scan").checked,false,run?scan:null);
   if (trail.length && $("layer-trail").checked) {
     drawing.lineWidth = 2.5;
@@ -129,6 +130,7 @@ function refreshGrid() {
 }
 
 function update() {
+  updateQuality();
   const {status} = state;
   const active = ["starting", "recording", "stopping"].includes(status);
   const finished = Boolean(state.finished);
@@ -179,6 +181,7 @@ function update() {
   $("image-labels").hidden = !state.preview_available;
   $("downloads").hidden = !state.download_available;
   $("metadata").hidden = !state.photos;
+  $("quality-export").hidden = !state.quality || state.quality.log_error;
   $("map-png").hidden = $("map-yaml").hidden = !state.map_saved;
   $("slam-trajectory").hidden = !state.trajectory_saved;
   if (finished) {
@@ -186,6 +189,7 @@ function update() {
     $("manifest").href = target + "manifest.json";
     $("record").href = target + "rosbridge.jsonl";
     $("metadata").href = target + "metadata.jsonl";
+    $("quality-export").href = target + "quality.jsonl";
     $("map-png").href = target + "map.png";
     $("map-yaml").href = target + "map.yaml";
     $("slam-trajectory").href = target + "slam_trajectory.jsonl";
@@ -322,3 +326,70 @@ async function poll() {
 }
 window.addEventListener("DOMContentLoaded",poll);
 
+
+let qSelection = null, qBatch = "";
+function qualityGaps() {
+  const q = state.quality;
+  return q && q.closures === state.slam?.loop_closures ? q.gaps || [] : [];
+}
+function updateQuality() {
+  const q = state.quality, flags = q?.flags || [], gaps = qualityGaps();
+  if (qBatch !== state.id) {
+    qBatch = state.id;
+    qSelection = null;
+  }
+  if (!gaps.some(([x,y])=>qSelection?.[0]===x && qSelection?.[1]===y)) qSelection = null;
+  $("capture-q").hidden = !state.id || (!state.photos && !state.settings?.auto_capture);
+  $("capture-q").dataset.alert = String(flags.length>0 || !!q?.log_error);
+  const lag = (state.photos || 0) - (q?.frame || 0);
+  $("q-count").textContent = q ? "第 "+q.frame+" 组"+(lag ? " · 待检 "+lag : "") : "等待采样";
+  const stat = (key, value, bad) => {
+    $(key).textContent = value;
+    $(key).classList.toggle("q-warn",bad);
+  };
+  const percent = n => Number.isFinite(n) ? Math.round(n)+"%" : "—";
+  stat("q-focus",({clear:"清晰",blur:"疑似模糊",texture:"弱纹理"})[q?.focus]||"—",flags.includes("blur")||flags.includes("texture"));
+  stat("q-overlap",percent(q?.overlap),flags.includes("overlap")||flags.includes("uncertain"));
+  stat("q-valid",percent(q?.valid),flags.includes("depth"));
+  const notes = {
+    error:"质检失败，请核对图像和标定", blur:"请减速或停稳补拍", texture:"纹理少，请带上桌沿或门框",
+    depth:"深度不足，换角度避开反光", overlap:"重叠偏低，请补拍中间视角", uncertain:"重叠暂不可估",
+    step:"相邻距离 "+q?.step+" m，减小步幅",turn:"转角 "+q?.turn+"°，请慢转", pose:"位姿未对齐，暂停标记"
+  };
+  const hints=flags.map(f=>notes[f]).filter(Boolean);
+  if(q?.log_error) hints.push("质检记录写入失败");
+  $("q-advice").textContent = hints.join(" · ") || (!q ? "保存后自动检查，原图全部保留" :
+    q.frame===1 ? "首组已检查，下一组开始计算重叠" : "画面质量正常");
+  $("q-gaps").textContent = !q?.mapped || q.closures!==state.slam?.loop_closures ? "等待定位" :
+    q.mapped<3 ? "估算覆盖中" : gaps.length ? "疑似漏扫 "+(gaps.length===24?"≥":"")+gaps.length+" 处" : "附近未见缺口";
+  $("q-next").disabled = !gaps.length || !transform;
+}
+function drawQuality(project,px) {
+  if (!$("q-layer").checked || $("capture-q").hidden) return;
+  drawing.save();
+  for(const point of qualityGaps()) {
+    const [x,y] = project(point), chosen = qSelection?.[0]===point[0] && qSelection?.[1]===point[1];
+    const radius = Math.max(9,Math.min(23,px*.34));
+    drawing.fillStyle=chosen?"#e27410":"#ffb73545";
+    drawing.strokeStyle=chosen?"#994000":"#c96400";
+    drawing.lineWidth=chosen?2.5:1.5;
+    drawing.setLineDash(chosen?[]:[4,2]);
+    drawing.beginPath();drawing.arc(x,y,radius,0,2*Math.PI);drawing.fill();drawing.stroke();
+    drawing.fillStyle=chosen?"#fff":"#9e4400";drawing.textAlign="center";
+    drawing.font="bold 13px sans-serif";drawing.fillText("?",x,y+4);
+  }
+  drawing.restore();
+}
+$("q-next").onclick=()=>{
+  const list=qualityGaps();
+  if(!list.length) return;
+  $("q-layer").checked=true;
+  const i=list.findIndex(p=>p[0]===qSelection?.[0] && p[1]===qSelection?.[1]);
+  qSelection=list[(i+1)%list.length];desk.centreOn(qSelection);paint();
+};
+$("q-layer").onchange=paint;
+$("q-toggle").onclick=()=>{
+  const closed=$("q-body").hidden=!$("q-body").hidden;
+  $("q-toggle").setAttribute("aria-expanded", String(!closed));
+  $("q-arrow").textContent=closed?"⌄":"⌃";
+};

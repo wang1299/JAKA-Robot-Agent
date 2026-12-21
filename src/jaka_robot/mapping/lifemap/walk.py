@@ -11,6 +11,13 @@ from .common import read, write, require, sha
 from jaka_robot.reconstruction.infinisplat.tour import pack
 
 
+def blocks(n):
+    require(n>=3,'漫游至少需要三帧')
+    # Preserve the original camera groups and at least three shared views.
+    for start in np.linspace(0,max(n-12,0),1+math.ceil(max(0,n-12)/9)).round().astype(int).tolist():
+        yield start,list(range(start,min(start+12,n)))
+
+
 def build(raw,dest):
     aligned=read(raw.parent/'aligned.json')
     rows=aligned['rows']
@@ -40,9 +47,9 @@ def build(raw,dest):
             grids.append(dict(id=name,sha=sha(buf)))
     tiles=[]
     n=len(rows)
-    for start in np.linspace(0,max(n-12,0),1+math.ceil(max(0,n-12)/9)).round().astype(int).tolist():
-        name=f'b{start:05d}'
-        ids=list(range(start,min(start+12,n)))
+    for start,ids in blocks(n):
+        # New namespace prevents reuse of a 560x350 checkpoint on restart.
+        name=f'native_{start:05d}'
         block=dest/'inputs'/name
         (block/'images').mkdir(parents=True,exist_ok=True)
         poses=np.array([cameras[i]['pose'] for i in ids])
@@ -60,14 +67,23 @@ def build(raw,dest):
         if not (dest/(name+'.json')).exists():
             target=dest/'splats'
             subprocess.run([str(Path.home()/'gpu1'),'v3','--mode','pose','--input_path',str(block),
-                            '--output_path',str(target),'--no_cam_align','--resolution','560','350'],check=True,timeout=1500)
+                            '--output_path',str(target),'--no_cam_align','--native-rgbd','--no_depth_rgb',
+                            '--resolution','1280','800'],check=True,timeout=1500)
             path=target/name
-            pred=np.array([e['matrix'] for e in read(path/'cameras.json')['extrinsics']])
+            meta=read(path/'cameras.json')
+            require(read(path/'run.json')['resolution']==[1288,812],'高斯推理尺寸异常')
+            calibrated=np.array([e['matrix'] for e in meta['intrinsics']])
+            expected=np.array(K,dtype=float)
+            expected[:2,2]+=[4,6]
+            require(calibrated.shape==(len(ids),3,3) and np.allclose(calibrated,expected,atol=1e-3),
+                    '高斯推理内参与补边不符')
+            pred=np.array([e['matrix'] for e in meta['extrinsics']])
             x,y=pred[:,:3,3],poses[:,:3,3]
             scale=float((x*y).sum()/max(1e-10,(y*y).sum()))
             require(scale>0 and np.max(abs(x/scale-y))<.002 and np.max(abs(pred[:,:3,:3]-poses[:,:3,:3]))<.002,
                     '高斯模型与采集轨迹不符')
-            write(dest/(name+'.json'),dict(scale=scale,path=str(path.relative_to(dest))))
+            write(dest/(name+'.json'),dict(scale=scale,path=str(path.relative_to(dest)),resolution=[1280,800],
+                                          padded=[1288,812],ids=ids))
         points,_=pack.select(dest,dict(name=name,ids=ids,origin=center),raw,cameras,.024)
         for part in np.array_split(points,max(1,math.ceil(len(points)/60000))):
             if len(part)<10:
@@ -78,7 +94,8 @@ def build(raw,dest):
             tiles.append(dict(id=tile,n=len(part),b=[part[:,:2].min(0).tolist(),part[:,:2].max(0).tolist()],
                               s=1,lod=0,sha=sha(buf)))
     require(tiles,'没有可展示的高斯点')
-    write(view/'view.json',dict(tiles=tiles,cams=cams,grids=grids,calibration=calibration,coordinate=info['coordinate_frame_id']))
+    write(view/'view.json',dict(tiles=tiles,cams=cams,grids=grids,calibration=calibration,
+                               resolution=[1280,800],coordinate=info['coordinate_frame_id']))
 
 
 if __name__=='__main__':

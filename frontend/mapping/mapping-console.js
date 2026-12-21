@@ -371,7 +371,7 @@ const desk = (() => {
   $("mark-undo").onclick=()=>saveMark(true);
   function exploring() { return $("frontiers").getAttribute("aria-pressed")==="true"; }
   function findBoundaries(grid) {
-    // The live PNG uses transparent unknown cells, translucent free cells, and opaque obstacles.
+    // colourMap has already flattened live alpha to white/free, grey/unknown, dark/obstacle.
     const g=grid.geometry, work=document.createElement("canvas");
     const stride=Math.max(1,Math.ceil(Math.max(g.width,g.height)/850));
     const w=work.width=Math.ceil(g.width/stride),h=work.height=Math.ceil(g.height/stride);
@@ -381,8 +381,8 @@ const desk = (() => {
     const data=ctx.getImageData(0,0,w,h).data;
     const bins=new Map(),step=g.resolution*stride;
     for(let y=1;y<h-1;y++) for(let x=1;x<w-1;x++){
-      const i=(y*w+x)*4+3;
-      if(data[i]===112 && !(data[i-4] && data[i+4] && data[i-w*4] && data[i+w*4])){
+      const i=(y*w+x)*4;
+      if(data[i]===255 && (data[i-4]===220 || data[i+4]===220 || data[i-w*4]===220 || data[i+w*4]===220)){
         const key=Math.floor(x*step)+":"+Math.floor(y*step);
         const bin=bins.get(key)||[0,0,0];
         bin[0]+=x;bin[1]+=y;bin[2]++;bins.set(key,bin);

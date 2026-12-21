@@ -70,6 +70,8 @@ class MappingRun:
         self.trail = deque(maxlen=900)
         self.distance = 0.0
         self.photos = 0
+        self.quality = None
+        self.monitor = None
         self.preview = None
         self.manifest_written = False
         self.continued_from = None
@@ -232,6 +234,7 @@ class MappingRun:
             "odom_online": bool(self.last_odom and now - self.last_odom < 4),
             "counts": self.counts.copy(),
             "photos": self.photos,
+            "quality": self.quality,
             "distance": round(self.distance, 2),
             "preview_available": self.preview is not None,
             "download_available": self.manifest_written,
@@ -542,7 +545,7 @@ class MappingWorkspace:
                 and self.boxfusion.state(path)["status"] == "completed"):
             return self.boxfusion.result_dir(path) / filename
         if filename not in ("manifest.json", "rosbridge.jsonl", "metadata.jsonl", "map.png", "map.yaml",
-                            "slam_trajectory.jsonl"):
+                            "slam_trajectory.jsonl", "quality.jsonl"):
             return None
         if not (path / "manifest.json").is_file():
             return None
@@ -578,6 +581,9 @@ class MappingWorkspace:
                         if not run.stop.is_set():
                             run.status = "recording"
                     if run.camera_available or self.rgbd:
+                        from jaka_robot.mapping.capture_quality import Monitor
+                        run.monitor = Monitor(run,self.lock)
+                        run.monitor.thread.start()
                         camera = threading.Thread(target=self.capture, args=(run,))
                         camera.start()
                     while not run.stop.is_set():
@@ -608,6 +614,8 @@ class MappingWorkspace:
             run.stop.set()
             if camera:
                 camera.join()
+            if run.monitor:
+                run.monitor.finish()
             if self.rgbd:
                 self.stop_video(run, sealing=True)
             self.collector.release_camera(run.root.name)
@@ -695,6 +703,8 @@ class MappingWorkspace:
                 with self.lock:
                     run.preview = result["jpeg"]
                     run.photos += 1
+                    if run.monitor:
+                        run.monitor.event.set()
                     run.camera_error = ""
                 last_pose = position
             except (OSError, ValueError, RuntimeError) as exc:

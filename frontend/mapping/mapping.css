@@ -637,3 +637,30 @@ body[data-mode=home] .camera-recordings { display:none }
   #cloud-options {gap:6px}
   #cloud-options input {margin:0}
 }
+
+/* Camera quality is an advisory map overlay. It never replaces the drive controls. */
+.capture-q{position:absolute;left:16px;top:108px;width:292px;max-width:calc(100% - 32px);font-size:12px;line-height:1.45;
+ color:#203647;background:#fffffff7;border:1px solid #ccd9df;border-radius:10px;box-shadow:0 3px 12px #11273712;overflow:hidden}
+.capture-q button{cursor:pointer;font:inherit;background:none;border:0;color:inherit}
+.capture-q #q-toggle{display:flex;width:100%;align-items:center;text-align:left;padding:9px 12px;gap:10px}
+#q-toggle span:first-child{font-size:13px;font-weight:700;display:flex;align-items:center;gap:7px}
+#q-toggle i{border-radius:50%;width:8px;height:8px;background:#07977d}
+#q-toggle small{margin-left:auto;color:#506679;font-size:12px}
+#q-arrow{font-weight:bold;color:#627780}
+.q-stats{display:grid;grid-template-columns:repeat(3,1fr);padding:1px 0 8px;text-align:center}
+.q-stats div+div{border-left:1px solid #dde7ea}
+.q-stats span{color:#566d7c}
+.q-stats b{display:block;font-size:15px;color:#006f62;font-variant-numeric:tabular-nums}
+.q-stats .q-warn{color:#aa4900}
+#q-advice{background:#ebf7f3;color:#006e61;padding:6px 12px}
+.capture-q[data-alert=true] #q-advice{background:#fff3df;color:#984600}
+.capture-q[data-alert=true] #q-toggle i{background:#e8840a}
+.q-bottom,.q-bottom label{display:flex;align-items:center;gap:5px}
+.q-bottom{padding:6px 11px;justify-content:space-between}
+.q-bottom span{color:#8e4b00}
+.q-bottom input{accent-color:#007f72;margin:0}
+#q-next{border-radius:5px;padding:3px 6px;color:#006e61;background:#e7f5f1}
+#q-next:disabled{color:#71838d;background:#f1f4f6;cursor:default}
+body:not([data-mode=live]):not([data-scanning=true]) #capture-q{display:none}
+@media(max-width:1150px){.capture-q{left:10px;top:104px;max-width:calc(100% - 20px)}}
+@media(max-height:630px){.capture-q{top:10px;left:auto;right:52px}.q-stats{padding:0}.q-stats b{font-size:13px}.q-bottom{padding:3px 9px}}

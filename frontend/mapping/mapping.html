@@ -89,6 +89,24 @@
       <div class="map-board live-only">
                   <canvas id="map" aria-label="实时占据地图、激光、机器人位置和轨迹"></canvas>
           <div id="empty-map" class="empty-map">点击「扫图」开始实时建图</div>
+          <section class="capture-q" id="capture-q" hidden aria-label="RGB-D 采集质量">
+            <button type="button" id="q-toggle" aria-expanded="true" aria-controls="q-body">
+              <span><i></i>采集质量</span><small id="q-count">等待采样</small><span id="q-arrow">⌃</span>
+            </button>
+            <div id="q-body">
+              <div class="q-stats">
+                <div title="根据彩色原图的边缘和纹理判断"><span>清晰度</span><b id="q-focus">—</b></div>
+                <div title="与上一组双向投影，估算共同可见表面比例。低于 55% 提醒"><span>画面重叠</span><b id="q-overlap">—</b></div>
+                <div title="0.30 米至 6.20 米范围内的深度像素占比。低于 55% 提醒"><span>有效深度</span><b id="q-valid">—</b></div>
+              </div>
+              <div id="q-advice" role="status">每保存一组自动检查，原图全部保留</div>
+              <div class="q-bottom">
+                <label title="根据有效深度和位姿估算附近已扫空地的相机覆盖，仅供补拍参考"><input type="checkbox" id="q-layer" checked>补拍提示</label>
+                <span id="q-gaps">等待定位</span>
+                <button type="button" id="q-next" disabled title="仅移动地图视图，不控制底盘">下一处</button>
+              </div>
+            </div>
+          </section>
       </div>
                 <div class="review-board archive-only">
             <canvas id="review-map" aria-label="封存地图，可修图并选择位置与朝向"></canvas>
@@ -238,6 +256,7 @@
               <a id="map-png" hidden>地图 PNG</a><a id="map-yaml" hidden>地图 YAML</a>
               <a id="slam-trajectory" hidden>SLAM 轨迹</a>
               <a id="manifest">批次清单</a><a id="record">雷达与位姿</a><a id="metadata" hidden>图像索引</a>
+              <a id="quality-export" hidden>逐帧质检</a>
             </div>
             <p id="boxfusion-status" role="status" hidden></p>
             <button id="boxfusion-view" class="button primary" hidden>查看拟物体地图</button>
