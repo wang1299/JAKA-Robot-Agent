@@ -12,7 +12,7 @@
   "sha256": {
     ".gitattributes": "1456e7d5310b6f714813b9c7bc0aa1be8971c949b28227f2ceda5bf2a5d19a9c",
     ".gitignore": "5fad3addebfdfc2b633544d3166a6a03201b21c66f1432dc5a73bfb3a3eb1c96",
-    "README.md": "ab68bfdf16adc3fea6500f4467a25f622fc5ea4a29b71972d0ecdc5de797cc5e",
+    "README.md": "d70f523932adf0272ad025d49417946e3850992eea4893f1e91bfd6e66aa314d",
     "configs/mapping_data_contract.json": "2696d5efea4714d6c62051ee82a9ece1800139afb3600af1526b4d356712da5b",
     "demo/README.md": "54b1d1b75e52cc7bc391c0342b60328d6138d78287d2305b14db449aade3fcf3",
     "demo/frames/14.jpg": "4599c6a3d0f9b064cbf941c2d5cf9909913a80120f96293f57bb96ccdbdbdb3c",
@@ -41,6 +41,7 @@
     "docs/STARTUP.md": "c9ce251ca5f4415249f7b6453c074d6e0c9fc5ac4c25566ffd86661260a4fd16",
     "docs/WELCOME-FALSE-POSITIVE-20260928.md": "89107ecd7268b7e26311786d3b362adbc320102abd3f01ee6ae0a196f090bf44",
     "docs/media/fusion.png": "7b2163924c3839499860df67535a7dd44928cc93dd2c14a1a98bd40ddb3454c5",
+    "docs/media/mapping.gif": "42307ea520442607ede26e344ffddfbeaf498f75c407ec7e3fa516f8007202ae",
     "docs/media/navigation.png": "02098f0e1170add733f6cd46119f5542fa95434b3bac9f18025d8628696ff891",
     "docs/media/old-drag.png": "dd12e3e5494d7af2a39faee226fe4402673d0ffa162814f9fcfb4d99351c44e1",
     "docs/media/pi-drag.png": "58116cb5abf9bd279b7725df2d5dca6be0730bef9303ec3b086c38a6893bb792",

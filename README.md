@@ -4,7 +4,7 @@
 
 用户上传一张物品照片，系统从地图中选出值得查看的位置。用户确认路线后，机器人沿途抓拍，到点再核验。回看任务时，可以从地图上的物体追到原图、检测框和拍摄位置。
 
-[实机视频](#实机任务演示)　·　[下载离线演示](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)　·　[代码导览](docs/ARCHITECTURE.md)　·　[功能与实现](docs/FEATURES.md)　·　[实机操作](docs/OPERATIONS.md)　·　[部署指南](docs/STARTUP.md)　·　[三维重建](docs/INFINISPLAT_V3.md)
+[实机视频](#实机任务演示)　·　[建图工作台视频](#建图工作台离线回放)　·　[下载交互演示](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Scene-Replay.zip)　·　[代码导览](docs/ARCHITECTURE.md)　·　[功能与实现](docs/FEATURES.md)　·　[实机操作](docs/OPERATIONS.md)　·　[部署指南](docs/STARTUP.md)　·　[三维重建](docs/INFINISPLAT_V3.md)
 
 ## 实机任务演示
 
@@ -18,6 +18,21 @@
 | [下载 MP4 · 迎宾带路](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Guest-Guide.mp4) | 01:30 | 机器人到电梯口接人。**00:49** 看任务卡中的来客画面，**00:55** 看机器人开始带路，最后到达送客点。 |
 
 两段录像均为实机演示剪辑，已静音并遮挡来客面部和参考照片。迎宾录像记录了早期的语音确认流程。当前版本由操作者在网页上[核对现场照片并确认](https://github.com/wang1299/JAKA-Robot-Agent/blob/main/docs/OPERATIONS.md)，机器人再开始引导。
+
+## 建图工作台离线回放
+
+**[下载《从扫图到寻物》 · MP4 · 1080p · 01:30](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Mapping-Workbench.mp4)**　机器人离开办公室后，还能从扫图时留下的照片里找到桌上的绿色纸巾吗？
+
+[![建图工作台离线回放，展示激光扫图、彩色与深度图、物体定位、三维点云和纸巾检索](docs/media/mapping.gif)](https://github.com/wang1299/JAKA-Robot-Agent/releases/download/showcase-2026.12.17/JAKA-Mapping-Workbench.mp4)
+
+| 时间 | 看什么 |
+| --- | --- |
+| **00:06** | 以 8 倍速回放激光和里程计日志，观察 13.40 米轨迹与 2 次回环纠偏。 |
+| **00:26** | 对照彩色图、深度图与位姿，再看 BoxFusion 如何将不同视角的办公室门关联到同一条记录。 |
+| **00:43** | 在走廊和室内合并地图中查看 158 条物体记录。**00:53** 切换到三维点云，旋转视角进入办公室。 |
+| **01:05** | 在 76 组室内图像里重搜绿色纸巾。**01:14** 对比整图与切片检测分，再用三张照片核对同一候选。 |
+
+视频用[工作台前端](frontend/mapping/)重放实机数据，叠加采集统计与步骤解说。SLAM 由原始日志离线重算，封存时展示原底图。BoxFusion 和 SAHI 使用已保存的结果。视频已静音并遮挡入镜人脸和屏幕，观看无需连接机器人。
 
 ## 离线体验 · 从照片定位到三维物体
 
