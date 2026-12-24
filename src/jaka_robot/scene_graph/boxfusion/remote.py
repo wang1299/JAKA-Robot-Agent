@@ -1,6 +1,5 @@
 """Run the existing BoxFusion geometry and semantics on an isolated batch."""
 
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,48 @@ from zipfile import ZipFile
 import yaml
 
 
+def replay_limits(frames, archive):
+    if not archive:
+        return 3600, 1800
+    # The parent process allows max(7500, 45*N + 2400) seconds.
+    # Reserve a third of the per-frame allowance for semantic repair.
+    return max(3600, 30 * frames), max(1800, 15 * frames)
+
+
+def tune_archive(settings):
+    settings["detection"]["open_world"]["synchronous_proposal_naming"] = False
+    settings["detection"].setdefault("audit", {})["enabled"] = False
+    scene = settings.setdefault("scene_graph", {})
+    scene["queue_capacity"] = 8
+    # Don't repeat the same oversized description prompt. The final repair
+    # queue sends one object per prompt, retaining the source evidence.
+    if int(scene.get("final_description_retry_rounds", 3)) > 0:
+        scene["description_max_attempts"] = 1
+
+
+def retain_incomplete(job):
+    """Preserve diagnostic artifacts without making them eligible for publication."""
+    import shutil
+    import tempfile
+    info = job / "batch" / "workbench_input.json"
+    if not info.is_file() or not job.name.startswith(".engine-"):
+        return
+    batch = json.loads(info.read_bytes()).get("batch_id", "")
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", batch):
+        return
+    root = job.parent / batch
+    if not root.is_dir() or root.is_symlink():
+        return
+    target = Path(tempfile.mkdtemp(prefix="incomplete-", dir=root))
+    for name in ("replay_receipt.json", "replay_plan.json", "published/zmq_scene_graph.json",
+                 "published/zmq_scene_graph.archive.json", "boxfusion.log"):
+        src = job / name
+        if src.is_file() and not src.is_symlink() and src.resolve().parent in (job, job / "published"):
+            shutil.copyfile(src, target / src.name)
+
+
 def main():
+    import fcntl
     job, repo, config, semantic_model, interval, *device_arg = sys.argv[1:]
     device = device_arg[0] if device_arg else "cuda"
     job, repo = Path(job).resolve(), Path(repo).resolve()
@@ -53,9 +93,7 @@ def main():
         # Workbench only. Keep track-level async naming and scene descriptions.
         # Avoid blocking the detector on a second Qwen call for every proposal.
         if os.environ.get("JAKA_ARCHIVE_REPLAY") == "1" and info.get("strategy") == "adaptive":
-            settings["detection"]["open_world"]["synchronous_proposal_naming"] = False
-            settings["detection"].setdefault("audit", {})["enabled"] = False
-            settings.setdefault("scene_graph", {})["queue_capacity"] = 8
+            tune_archive(settings)
         settings.setdefault("vis", {})["rerun"] = False
         settings.setdefault("dino_x", {})["shadow_enabled"] = False
         runtime = job / "boxfusion.yaml"
@@ -102,10 +140,9 @@ def main():
                      "--interval", interval], cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT,
                 )
                 print("Replaying the sealed batch", flush=True)
+                replay, drain = replay_limits(verified.frame_count, os.environ.get("JAKA_ARCHIVE_REPLAY") == "1")
                 sender_code, demo_code = update_map._wait_for_replay(
-                    sender, demo, process_timeout=max(3600, verified.frame_count * 45)
-                    if os.environ.get("JAKA_ARCHIVE_REPLAY") == "1" else 3600,
-                    drain_timeout=1800, terminate_timeout=10)
+                    sender, demo, process_timeout=replay, drain_timeout=drain, terminate_timeout=10)
                 if sender_code or demo_code:
                     raise RuntimeError(f"BoxFusion exited with sender={sender_code}, receiver={demo_code}")
             finally:
@@ -127,4 +164,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        if os.environ.get("JAKA_ARCHIVE_REPLAY") == "1" and len(sys.argv) > 1:
+            try:
+                retain_incomplete(Path(sys.argv[1]).resolve())
+            except (OSError, TypeError, ValueError) as exc:
+                print("Unable to preserve partial replay:", type(exc).__name__, file=sys.stderr)
+        raise
