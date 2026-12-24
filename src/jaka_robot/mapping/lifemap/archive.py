@@ -82,6 +82,9 @@ class Archive:
                 return self.publish(data)
             batch = checked(data['id'], BATCH)
             path = self.root/'jobs'/batch
+            if op=='process':
+                from .pipeline import enqueue
+                return enqueue(self.root,batch,data)
             if op=='preview':
                 ids = data['frames']
                 require(isinstance(ids,list) and 4<=len(ids)<=12 and len(set(ids))==len(ids), '预览帧无效')
@@ -98,11 +101,16 @@ class Archive:
                     out['preview']=read(path/'preview.json')
                 return out
             if op=='retry':
-                require(read(path/'status.json')['state'] in ('failed','partial'), '当前任务无需重试')
+                job=read(path/'status.json')
+                require(job['state'] in ('failed','partial'), '当前任务无需重试')
+                if 'stages' in job:
+                    from .pipeline import enqueue
+                    return enqueue(self.root,batch,dict(task='auto',revision=job['revision'],
+                        targets=job['targets'],strategy=job['strategy']))
                 write(path/'status.json',{'state':'queued'})
                 return {'ok':True}
             if op=='result':
-                key=checked(data['key'],r'(?:objects\.json|(?:cloud|walk)/[a-z0-9_-]+\.(?:bin|json))')
+                key=checked(data['key'],r'(?:runs/[0-9]{1,10}/(?:box|cloud|walk|sahi)/)?(?:objects\.json|candidates\.json|(?:cloud|walk)/[a-z0-9_-]+\.(?:bin|json))')
                 file = self.root/'reconstruction'/batch/key
                 offset = data['offset']
                 require(type(offset) is int and 0<=offset<file.stat().st_size,'无效下载位置')
@@ -149,7 +157,11 @@ class Archive:
         require(saved['sha']==data['inventory'],'归档版本冲突')
         status=self.root/'jobs'/batch/'status.json'
         if not status.exists():
-            write(status,{'state':'queued'})
+            if 'task' in data:
+                from .pipeline import enqueue
+                enqueue(self.root,batch,data,initial=True)
+            else:
+                write(status,{'state':'queued'})
         return dict(sha=saved['sha'],frames=saved['frames'])
 
     def publish(self,data):
@@ -191,12 +203,17 @@ class Archive:
                             if read(job)['state'] not in ('queued','building','reconstructing'):
                                 continue
                             try:
+                                if 'stages' in read(job):
+                                    from .pipeline import run
+                                    from .worker import execute
+                                    run(self.root,path.name,execute)
+                                    continue
                                 write(job,{'state':'building'})
                                 result=handler(self.root,path.name,None)
                                 write(job,result)
                             except Exception as e:
                                 traceback.print_exc()
-                                write(job,dict(state='failed',error=str(e)[:160]))
+                                write(job,dict(read(job),state='failed',error=str(e)[:160]))
                         elif (path/'preview.queue').exists():
                             try:
                                 result=handler(self.root,path.name,read(path/'preview.queue'))

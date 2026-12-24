@@ -145,6 +145,10 @@ class Sync:
 
     def poll(self,batch,job,status):
         reply=self.rpc(op='status',id=batch.name)
+        if 'stages' in reply:
+            from .results import receive
+            receive(self,batch,job,status,reply)
+            return
         if 'preview' in reply:
             status['preview']=reply.pop('preview')
         status.update(state=reply['state'],error=reply.get('error',''))
@@ -177,7 +181,16 @@ class Sync:
         job=self.store.directory(name)
         marker=job/'status.json'
         status=read(marker) if marker.exists() else {'state':'receiving','uploaded':0}
-        if status['state'] in ('done','partial','failed'):
+        pending=job/'process-request.json'
+        if status.get('sha') and pending.is_file():
+            request=read(pending)
+            reply=self.rpc(op='status',id=name)
+            if reply.get('revision',0)==request['revision']:
+                self.rpc(op='process',id=name,**request)
+            status.update(state='queued',error='')
+            write(marker,status)
+            pending.unlink(missing_ok=True)
+        if status['state'] in ('done','partial','failed','manual'):
             if (job/'retry').is_file():
                 self.rpc(op='retry',id=name)
                 (job/'retry').unlink()
@@ -221,7 +234,9 @@ class Sync:
                 inventory[key]=self.upload(p,'datasets',name,key)
                 video.append(key)
         key=sha(encode(inventory))
-        sealed=self.rpc(op='seal',id=name,manifest=inventory['manifest.json'],inventory=key,video=video)
+        options=job/'settings.json'
+        prefs=read(options) if options.exists() else dict(task='auto')
+        sealed=self.rpc(op='seal',id=name,manifest=inventory['manifest.json'],inventory=key,video=video,**prefs)
         require(sealed['sha']==key and sealed['frames']==len(items),'远端归档确认不完整')
         status.update(sha=key,state='queued',frames=len(items),uploaded=len(items),archived=time.time())
         write(marker,status)
@@ -246,6 +261,17 @@ class Sync:
                             manifest=read(folder/'manifest.json')
                             if manifest.get('status')!='sealed' or not manifest.get('photos'):
                                 continue
+                        job=self.store.directory(folder.name)
+                        config=job/'settings.json'
+                        if not config.exists():
+                            default=self.store.root/'processing.json'
+                            write(config,read(default) if default.exists() else dict(task='auto'))
+                        if folder.name!=active and read(config)['task']=='auto' and not (job/'finished.png').exists():
+                            try:
+                                from jaka_robot.mapping.finish import finished
+                                write(job/'finished.png',finished((folder/'map.png').read_bytes(),manifest['occupancy_grid']['resolution']))
+                            except Exception:
+                                traceback.print_exc()
                         self.scan(folder,folder.name==active)
                         (self.store.directory(folder.name)/'last_error').unlink(missing_ok=True)
                     except (ValueError,KeyError,IndexError,FileNotFoundError) as exc:

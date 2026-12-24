@@ -12,6 +12,18 @@ import numpy as np
 from .common import BATCH, VERSION, HEX, checked, digest, encode, read, rows, require, write
 from .store import Store
 from .sync import Sync
+from . import pipeline, results
+
+
+def compact_cloud(points):
+    """Preview only, 24 byte bounds + little-endian XYZ16 and RGB8 per point."""
+    xyz=points[:,:3]
+    origin=xyz.min(axis=0)
+    step=np.maximum(np.ptp(xyz,axis=0),1e-4)/65535.
+    data=np.empty((len(points),9),np.uint8)
+    data[:,:6]=np.rint((xyz-origin)/step).clip(0,65535).astype('<u2').view(np.uint8)
+    data[:,6:]=np.clip(points[:,3:],0,255)
+    return np.array([origin,step],dtype='<f4').tobytes()+data.tobytes()
 
 
 class Service:
@@ -35,17 +47,28 @@ class Service:
             item={k:v for k,v in status.items() if k!='tiles'}
             item['batch']=batch.name
             item['included']=batch.name in published
+            item['pending']=(job/'process-request.json').exists()
+            item['finished']=(job/'finished.png').is_file()
+            if (job/'settings.json').exists():
+                item['mode']=read(job/'settings.json')['task']
+            if not item.get('registration') and (job/'aligned.json').exists():
+                item['registration']=read(job/'aligned.json').get('registration')
             item['manifest']=(batch/'manifest.json').exists()
             meta=batch/'received_frames/metadata.jsonl'
             if item['manifest']:
-                item['frames']=read(batch/'manifest.json').get('photos',0)
+                manifest=read(batch/'manifest.json')
+                item['frames']=manifest.get('photos',0)
+                item['sealed']=manifest.get('status')=='sealed' and bool(manifest.get('map_saved'))
+                item['quality']=(manifest.get('quality') or {}).get('totals',{})
+                item['closures']=(manifest.get('slam') or {}).get('loop_closures',0)
             elif meta.exists():
                 item['frames']=len(rows(meta))
             if (job/'last_error').exists():
                 item.update(read(job/'last_error'))
             scans.append(item)
         baseline=s.root/'baseline'
-        return dict(result,connection=self.sync.state,scans=scans,
+        mode=s.root/'processing.json'
+        return dict(result,connection=self.sync.state,scans=scans,mode=read(mode)['task'] if mode.exists() else 'auto',
                     baseline=s.original['frames'] if (baseline/'metadata.jsonl').exists() else 0)
 
     def get(self,key):
@@ -109,11 +132,38 @@ class Service:
                 name='map.png' if part=='raw.png' else 'finished.png'
                 return (s.maps/s.release(v)['raster']/name).read_bytes(),'image/png'
             return s.picture(s.release(v),int(Path(part).stem),part.split('/')[0]).read_bytes(),'image/jpeg'
-        m=re.fullmatch(r'batch/('+BATCH+r')/(plan|raw|frame/\d+|rgb/\d+|depth/\d+|depth_preview/\d+|walk|walk/[td]\d+[ab]\.bin)',key)
+        m=re.fullmatch(r'batch/('+BATCH+r')/(plan|raw|finished|alignment|objects|sahi|cloud|quick-cloud|frame/\d+|rgb/\d+|depth/\d+|depth_preview/\d+|walk|walk/[td]\d+[ab]\.bin)',key)
         if m:
             name,part=m.groups()
             folder=s.batch(name)
             job=s.directory(name)
+            if part=='finished':
+                return (job/'finished.png').read_bytes(),'image/png'
+            if part=='alignment':
+                from .registration import suggestion
+                geo=read(job/'aligned.json')['registration']
+                try:
+                    fit=suggestion(s,name,s.head())
+                except (ImportError,ValueError,OSError,KeyError) as exc:
+                    fit=dict(error=str(exc)[:96])
+                return json_result(dict(raw=geo,fit=fit,base=s.head()))
+            if part in ('cloud','quick-cloud','objects','sahi'):
+                status=read(job/'status.json')
+                if part=='objects':
+                    return json_result(read(results.artifact(job,status,'box','observations.json')))
+                if part=='sahi':
+                    return json_result(read(results.artifact(job,status,'sahi','candidates.json')))
+                require(status['stages']['cloud'].get('available'),'点云尚未取回')
+                parts=[]
+                total=sum(t['points'] for t in status['tiles'])
+                limit=10000 if part=='quick-cloud' else 65000
+                step=max(1,(total+limit-1)//limit)
+                for tile in status['tiles']:
+                    points=np.fromfile(job/tile['key'],dtype='<f4').reshape(-1,6)
+                    parts.append(points[::step])
+                points=np.concatenate(parts).astype('<f4')
+                data=compact_cloud(points) if part=='quick-cloud' else points.tobytes()
+                return data,'application/octet-stream'
             if part=='plan':
                 return json_result(dict(geometry=read(folder/'manifest.json')['occupancy_grid'],
                                         base=s.release(s.head())['plan']))
@@ -122,7 +172,7 @@ class Service:
             if part=='walk':
                 return self.tour(name),'text/html; charset=utf-8'
             if part.startswith('walk/'):
-                return (job/part).read_bytes(),'application/octet-stream'
+                return (results.tour_folder(job)/part.split('/')[1]).read_bytes(),'application/octet-stream'
             raw=folder/'received_frames'
             kind,index=part.split('/')
             row=rows(raw/'metadata.jsonl')[int(index)]
@@ -137,7 +187,7 @@ class Service:
 
     def tour(self,name):
         s=self.store
-        d=read(s.directory(name)/'walk/view.json')
+        d=read(results.tour_folder(s.directory(name))/'view.json')
         batch=s.batch(name)
         g=read(batch/'manifest.json')['occupancy_grid']
         with Image.open(batch/'map.png') as im:
@@ -148,6 +198,40 @@ class Service:
         return html.replace('/*TOUR_META*/',encode(d).decode().replace('<',r'\u003c')).replace('__BATCH__',name).encode()
 
     def post(self,op,data):
+        if op=='mode':
+            mode=data['mode']
+            require(mode in ('manual','auto'),'请选择自动或手动')
+            write(self.store.root/'processing.json',dict(task=mode))
+            return dict(mode=mode)
+        if op=='process':
+            s=self.store
+            batch=checked(data['batch'],BATCH)
+            folder=s.batch(batch)
+            manifest=read(folder/'manifest.json')
+            require(manifest.get('status')=='sealed' and manifest.get('map_saved'),'请先保存并封存 SLAM 地图')
+            job=s.directory(batch)
+            task=data['task']
+            if task=='finish':
+                from jaka_robot.mapping.finish import finished
+                write(job/'finished.png',finished((folder/'map.png').read_bytes(),manifest['occupancy_grid']['resolution']))
+                return dict(ok=True)
+            require(task in ('auto',*pipeline.ORDER),'未知处理动作')
+            with s.lock:
+                require(batch not in {i['id'] for i in s.release(s.head())['index']},'当前地图已收录该批次')
+                require(not any(batch in v.get('walks',[]) for v in s.history()),'历史版本正在引用该批漫游')
+                status=read(job/'status.json')
+                require(status.get('sha') and not (job/'process-request.json').exists() and
+                        status.get('state') in ('manual','done','partial','failed'),'请等待归档或当前任务完成')
+                require(status.get('revision',0)==data.get('revision'),'批次已有更新，请刷新')
+                require(task!='walk' or status['frames']>=3,'漫游至少需要三组 RGB-D')
+                if task=='auto':
+                    require(any(status.get('stages',{}).get(k,{}).get('state')!='done'
+                                for k in pipeline.ORDER if k!='walk' or status['frames']>=3),'已有全部结果')
+                    if not (job/'finished.png').exists():
+                        self.post('process',dict(task='finish',batch=batch))
+                write(job/'process-request.json',dict(task=task,revision=status.get('revision',0),**pipeline.settings(data)))
+                self.sync.wake.set()
+            return dict(ok=True)
         if op=='review':
             return self.store.review(data['batch'],data)
         if op=='retry':
@@ -181,7 +265,9 @@ def handle(handler,key,post=False):
         return
     if post:
         handler.send_json(result)
-    elif key.startswith('tile/'):
+    elif key.endswith('/walk') and mime.startswith('text/html'):
+        handler.send_data(data,mime,embed_tour=True)
+    elif key.startswith('tile/') or key.endswith('/cloud'):
         handler.send_cloud(data,mime)
     else:
         handler.send_data(data,mime)

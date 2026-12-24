@@ -4,6 +4,7 @@
 const desk = (() => {
   const body = document.body, stage = document.querySelector(".stage");
   const icons = {
+    process:"M3 5h18v5H3zM3 15h7v5H3zM14 15h7v5h-7zM12 10v2.5M6 15v-2.5h12V15",
     cube:"M12 2 2 7.5v10L12 23l10-5.5v-10L12 2ZM2 7.5 12 13l10-5.5M12 13v10M7 5l10 5.5",
     refresh:"M20 10A8.5 8.5 0 1 0 19 17M20 4v6h-6",
     logo:"M12 2 2 7.5 12 13l10-5.5L12 2ZM2 12l10 5.5L22 12M2 16.5 12 22l10-5.5",
@@ -94,13 +95,14 @@ const desk = (() => {
   }
   function setMode(name) {
     // Select the renderer before displaying its tool pane.
-    const archive = !["home","live","diagnostics","indoor"].includes(name);
-    const section=({library:"manage",indoor:"scene",live:"build",resume:"build",edit:"build"})[name] || "main";
+    const archive = !["home","live","diagnostics","indoor","process"].includes(name);
+    const section=({process:"process",library:"manage",indoor:"scene",live:"build",resume:"build",edit:"build"})[name] || "main";
     body.dataset.section=section;
     for(const b of document.querySelectorAll("[data-section-target]")) b.setAttribute("aria-pressed",String(b.dataset.sectionTarget===section));
     for(const nav of document.querySelectorAll("[data-strip]")) nav.hidden=nav.dataset.strip!==section;
     $("laser-state").hidden=true;
     body.dataset.mode = name;
+    $("pipeline").hidden = name !== "process";
     $("indoor").hidden = name !== "indoor";
     window.dispatchEvent(new CustomEvent("workspace-change", {detail: name}));
     body.dataset.view = archive ? "archive" : "live";
@@ -117,7 +119,7 @@ const desk = (() => {
     $("mini").parentElement.hidden = true;
     if (lastMode || !narrow.matches) body.classList.remove("fold");
     lastMode = name;
-    selectTab(({home:"control",live:"control",library:"archive",diagnostics:"health"})[name] || "tools");
+    selectTab(({process:"control",home:"control",live:"control",library:"archive",diagnostics:"health"})[name] || "tools");
     setTool(name === "library" ? "pan" : "");
     sync();redraw();
   }

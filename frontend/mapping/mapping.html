@@ -6,6 +6,7 @@
   <title>建图工作台 · JAKA</title>
   <link rel="stylesheet" href="/mapping.css">
   <link rel="stylesheet" href="/mapping-versions.css">
+  <link rel="stylesheet" href="/mapping-process.css">
   <script src="/mapping-versions.js" defer></script>
   <script src="/mapping.js" defer></script>
   <script src="/mapping-console.js" defer></script>
@@ -15,6 +16,7 @@
   <script src="/mapping-review.js" defer></script>
   <script src="/mapping-rgbd.js" defer></script>
   <script src="/mapping-operations.js" defer></script>
+  <script src="/mapping-process.js" defer></script>
 </head>
 <body data-section="main" data-mode="home" data-view="live" data-tab="control">
 <header class="mast">
@@ -22,6 +24,7 @@
   <nav class="modes" aria-label="工作模式">
     <button data-section-target="main"><i data-icon="nav"></i>主视图</button>
     <button data-section-target="build"><i data-icon="scan"></i>建图工具</button>
+    <button data-mode="process" data-section-target="process"><i data-icon="process"></i>建图处理</button>
     <button data-mode="indoor" data-section-target="scene"><i data-icon="cube"></i>拟物体地图</button>
     <button data-mode="library" data-section-target="manage"><i data-icon="stack"></i>地图管理</button>
   </nav>
@@ -44,6 +47,29 @@
     <button data-mode="edit" data-review-mode="edit"><i data-icon="pen"></i>修图工具</button>
   </nav>
 </header>
+<section id="pipeline" aria-label="建图处理" hidden>
+  <div class="pp-top">
+    <strong>建图处理</strong>
+    <select id="pp-batch" aria-label="选择扫描批次"></select>
+    <span id="pp-link"></span>
+    <span class="pp-space"></span>
+    <button id="pp-refresh">刷新</button>
+    <button id="pp-all" class="pp-primary" disabled>一键自动处理</button>
+  </div>
+  <div class="pp-main">
+    <aside class="pp-rail">
+      <div class="pp-head"><strong>处理阶段</strong><span id="pp-count"></span></div>
+      <div id="pp-steps"></div>
+      <div class="pp-foot" id="pp-log" role="status">请选择一个采集批次</div>
+    </aside>
+    <section class="pp-result" aria-label="阶段预览">
+      <div class="pp-head"><strong id="pp-title">结果预览</strong><span class="pp-space"></span><span id="pp-badge"></span><button id="pp-run" disabled>开始处理</button></div>
+      <div class="pp-options" id="pp-options"></div>
+      <div id="pp-preview"></div>
+      <div class="pp-foot" id="pp-hint"></div>
+    </section>
+  </div>
+</section>
 <main>
   <div class="toolbar">
     <div class="live-only group">
@@ -195,6 +221,9 @@
         </section>
         </div>
         <div class="sheet" data-sheet="setup">
+          <section class="card" id="pp-mode-box" hidden><h2>建图处理</h2>
+              <label>下次封存后<select id="pp-mode"><option value="auto">自动处理</option><option value="manual">手动分阶段</option></select></label>
+              <p id="pp-mode-note">两种模式均保留原件，发布前须审核。</p></section>
           <section class="card"><h2>激光 SLAM</h2>
             <div class="rule-body">
                       <label class="scan-scale" for="scan-resolution">地图分辨率 <select id="scan-resolution"><option value="0.03">3 cm</option><option value="0.05" selected>5 cm</option><option value="0.10">10 cm</option></select></label>

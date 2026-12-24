@@ -50,6 +50,12 @@ def main():
             raise ValueError("RGB-D frame count mismatch")
         settings = yaml.safe_load((repo / config).read_text(encoding="utf-8"))
         settings["cam"].update(info["camera"])
+        # Workbench only. Keep track-level async naming and scene descriptions.
+        # Avoid blocking the detector on a second Qwen call for every proposal.
+        if os.environ.get("JAKA_ARCHIVE_REPLAY") == "1" and info.get("strategy") == "adaptive":
+            settings["detection"]["open_world"]["synchronous_proposal_naming"] = False
+            settings["detection"].setdefault("audit", {})["enabled"] = False
+            settings.setdefault("scene_graph", {})["queue_capacity"] = 8
         settings.setdefault("vis", {})["rerun"] = False
         settings.setdefault("dino_x", {})["shadow_enabled"] = False
         runtime = job / "boxfusion.yaml"
@@ -97,7 +103,9 @@ def main():
                 )
                 print("Replaying the sealed batch", flush=True)
                 sender_code, demo_code = update_map._wait_for_replay(
-                    sender, demo, process_timeout=3600, drain_timeout=1800, terminate_timeout=10)
+                    sender, demo, process_timeout=max(3600, verified.frame_count * 45)
+                    if os.environ.get("JAKA_ARCHIVE_REPLAY") == "1" else 3600,
+                    drain_timeout=1800, terminate_timeout=10)
                 if sender_code or demo_code:
                     raise RuntimeError(f"BoxFusion exited with sender={sender_code}, receiver={demo_code}")
             finally:

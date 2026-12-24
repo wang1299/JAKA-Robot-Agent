@@ -322,15 +322,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         super().log_request(code, size)
 
-    def send_data(self, data, mime, *, status=200, headers=None):
+    def send_data(self, data, mime, *, status=200, headers=None, embed_tour=False):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if getattr(self.server, "trusted_network", False):
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            # Only the read-only batch tour is embedded by our own processing page.
+            self.send_header("X-Frame-Options", "SAMEORIGIN" if embed_tour else "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'self'" if embed_tour else "frame-ancestors 'none'")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         for key, value in (headers or {}).items():
             self.send_header(key, value)
@@ -424,6 +425,8 @@ class Handler(BaseHTTPRequestHandler):
             "/mapping-clearance.js": ("mapping-clearance.js", "application/javascript; charset=utf-8"),
             "/mapping-indoor.js": ("mapping-indoor.js", "application/javascript; charset=utf-8"),
             "/mapping-console.js": ("mapping-console.js", "application/javascript; charset=utf-8"),
+            "/mapping-process.js": ("mapping-process.js", "application/javascript; charset=utf-8"),
+            "/mapping-process.css": ("mapping-process.css", "text/css; charset=utf-8"),
             "/mapping-versions.js": ("mapping-versions.js", "application/javascript; charset=utf-8"),
             "/mapping-versions.css": ("mapping-versions.css", "text/css; charset=utf-8"),
             "/mapping.js": ("mapping.js", "application/javascript; charset=utf-8"),
@@ -435,7 +438,14 @@ class Handler(BaseHTTPRequestHandler):
         }
         if path in assets:
             file, mime = assets[path]
-            self.send_data((MAPPING_UI / file).read_bytes(), mime)
+            data = (MAPPING_UI / file).read_bytes()
+            # Compress static mapping assets only. Never compress session or control replies.
+            headers = {"Vary": "Accept-Encoding"}
+            if len(data) > 1024 and "gzip" in {s.strip() for s in self.headers.get("Accept-Encoding", "").split(",")}:
+                import gzip
+                data = gzip.compress(data, compresslevel=3, mtime=0)
+                headers["Content-Encoding"] = "gzip"
+            self.send_data(data, mime, headers=headers)
             return
         mapping = self.server.mapping
         if path.startswith("/api/mapping/life/"):

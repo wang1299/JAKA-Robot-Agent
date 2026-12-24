@@ -1,5 +1,7 @@
 """Build an independent, streamable walkthrough for the changed scan only."""
 import math
+import errno
+import shutil
 import os
 from pathlib import Path
 import subprocess
@@ -60,7 +62,15 @@ def build(raw,dest):
             cid=f'{i:06d}'
             link=block/'images'/(cid+'.jpg')
             if not link.exists():
-                os.link(raw/rows[i]['rgb_path'],link)
+                rgb_source=raw/rows[i]['rgb_path']
+                try:
+                    os.link(rgb_source,link)
+                except OSError as exc:
+                    if exc.errno!=errno.EXDEV:
+                        raise
+                    tmp=link.with_suffix('.copy')
+                    shutil.copyfile(rgb_source,tmp)
+                    tmp.replace(link)
             source['extrinsics'].append(dict(camera_id=cid,matrix=p.tolist()))
             source['intrinsics'].append(dict(camera_id=cid,matrix=K))
         write(block/'prior_camera.json',source)

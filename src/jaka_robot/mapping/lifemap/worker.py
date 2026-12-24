@@ -43,17 +43,19 @@ def box(raw,aligned,work,log):
          str(work),profile['repo_root'],profile['config'],profile['semantic_model'],'0.32','cuda']
     with log.open('ab') as f:
         subprocess.run(cmd,env={**os.environ,'JAKA_ARCHIVE_REPLAY':'1'},stdout=f,stderr=subprocess.STDOUT,
-                       cwd=work,check=True,timeout=7500)
+                       cwd=work,check=True,timeout=max(7500,len(aligned["rows"])*45+2400))
     require(read(work/'DONE.json')['frame_count']==len(aligned['rows']),'BoxFusion 回放不完整')
     return read(work/'published/zmq_scene_graph.json')
 
 
-def cloud(raw,aligned,dest):
+def cloud(raw,aligned,dest,notify=None):
     # Keep one sample per 4.5 cm voxel, indexed by 3 m tiles in local SLAM metres.
     k=aligned['info']['camera']
     v,u=np.mgrid[4:k['H']:8,4:k['W']:8]
     tiles={}
-    for row in aligned['rows']:
+    for ix,row in enumerate(aligned['rows']):
+        if notify and ix%10==0:
+            notify(ix,len(aligned['rows']))
         t=np.array(row['pose_4x4'])
         with Image.open(raw/row['depth_path']) as im, Image.open(raw/row['rgb_path']) as rgb:
             require(im.size==rgb.size==(k['W'],k['H']) and im.mode in ('I','I;16'),'深度图未对齐')
@@ -106,6 +108,13 @@ def process(root,batch,ids):
             write(dest/'replay.json',read(work/'replay_receipt.json'))
     graph_data=read(graph)
     # Send only the geometry and original evidence required for verified review.
+    objects=compact(graph_data)
+    write(dest/'objects.json',dict(objects=objects))
+    tiles=cloud(raw,aligned,dest)
+    return legacy_walk(root,batch,raw,aligned,dest,log,objects,tiles)
+
+
+def compact(graph_data):
     objects={}
     for key,o in graph_data['objects'].items():
         g=o.get('geometry',{})
@@ -113,8 +122,10 @@ def process(root,batch,ids):
              for r in g.get('sensor_observations',[]) if r.get('provenance')=='detection']
         objects[key]=dict(category=o.get('category',''),floor_xy=o.get('floor_xy'),
                           geometry=dict(center_world=g.get('center_world'),sensor_observations=obs))
-    write(dest/'objects.json',dict(objects=objects))
-    tiles=cloud(raw,aligned,dest)
+    return objects
+
+
+def legacy_walk(root,batch,raw,aligned,dest,log,objects,tiles):
     status=dict(state='reconstructing',tiles=tiles,objects=len(objects),frames=len(aligned['rows']))
     write(root/'jobs'/batch/'status.json',status)
     try:
@@ -126,3 +137,84 @@ def process(root,batch,ids):
         return dict(status,state='done',walk=True)
     except (OSError,subprocess.SubprocessError):
         return dict(status,state='partial',walk=False,error='漫游重建失败，可单独重试。物体与点云仍可审核。')
+
+
+def execute(root,batch,dest,stage,job,notify):
+    from .pipeline import select_frames
+    import threading
+    raw=root/'datasets'/batch/'received_frames'
+    aligned=read(raw.parent/'aligned.json')
+    n=len(aligned['rows'])
+    log=root/'logs'/(batch+'.log')
+    if stage=='cloud':
+        tiles=cloud(raw,aligned,dest,notify)
+        return dict(tiles=tiles,points=sum(t['points'] for t in tiles))
+
+    def report():
+        if stage=='box':
+            p=work/'replay_receipt.json' if work else None
+            if p and p.exists():
+                receipt=read(p)
+                notify(receipt['frames_received'],receipt['expected_frames'],draining=receipt['eos_received'])
+        elif stage=='sahi':
+            p=dest/'progress.json'
+            if p.exists():
+                q=read(p)
+                notify(q['n'],q['total'],hits=q['hits'])
+        else:
+            notify(len(list(dest.glob('native_*.json'))),blocks)
+    done=threading.Event()
+    def watch():
+        while not done.wait(3):
+            try:
+                report()
+            except (OSError,ValueError,KeyError):
+                continue
+
+    work=None
+    blocks=1+max(0,(n-12+8)//9)
+    if stage=='box':
+        group,indices=select_frames(aligned,job['strategy'])
+        write(dest/'keyframes.json',indices)
+        notify(0,len(indices),strategy=job['strategy'],source=n)
+    elif stage=='walk':
+        require(n>=3,'漫游至少需要三帧')
+        notify(0,blocks)
+    else:
+        write(dest/'targets.json',job['targets'])
+        notify(0,n*len(job['targets']),targets=job['targets'])
+    thread=threading.Thread(target=watch,daemon=True)
+    thread.start()
+    try:
+        if stage=='box':
+            with tempfile.TemporaryDirectory(dir=root/'jobs',prefix='.engine-') as tmp:
+                work=Path(tmp)
+                # Receipt files are replaced atomically by the replay receiver.
+                receipt=work/'replay_receipt.json'
+                try:
+                    graph=box(raw,group,work,log)
+                finally:
+                    done.set()
+                    thread.join()
+                    if receipt.is_file():
+                        write(dest/receipt.name,read(receipt))
+                    if (work/'boxfusion.log').exists():
+                        with log.open('ab') as f:
+                            f.write((work/'boxfusion.log').read_bytes()[-16000:])
+                write(dest/'graph.json',graph)
+                objects=compact(graph)
+                write(dest/'objects.json',dict(objects=objects))
+                return dict(objects=len(objects),draining=False)
+        with log.open('ab') as f:
+            if stage=='walk':
+                subprocess.run([str(GPU/'v3-env/bin/python'),'-Bu','-m','jaka_robot.mapping.lifemap.walk',str(raw),str(dest)],
+                               cwd=GPU,stdout=f,stderr=subprocess.STDOUT,timeout=max(14400,blocks*1500),check=True)
+                require(len(read(dest/'walk/view.json')['cams'])==n,'漫游帧数不完整')
+                return dict(cameras=n)
+            subprocess.run(['flock','-F',str(HOME/'.cache/gpu1.lock'),str(GPU/'atlas-env/bin/python'),
+                            '-Bu','-m','jaka_robot.mapping.lifemap.supplement',str(raw),str(dest)],
+                           cwd=GPU,stdout=f,stderr=subprocess.STDOUT,timeout=max(3600,n*len(job['targets'])*10),check=True)
+            return dict(hits=len(read(dest/'candidates.json')))
+    finally:
+        done.set()
+        thread.join()

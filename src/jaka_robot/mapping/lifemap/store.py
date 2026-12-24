@@ -188,7 +188,15 @@ class Store:
         require(status['state'] in ('done','partial'),'批次尚未完成')
         aligned=read(job/'aligned.json')
         geo=aligned['registration']
-        if params.get('pairs'):
+        if params.get('confirm_overlay') is True:
+            from .registration import suggestion
+            require(not params.get('pairs'),"请选择一种配准方式")
+            estimate=suggestion(self,batch,doc['version'])
+            require(estimate['after']>=50 and estimate['stable']>=.6*estimate['total']
+                    and np.allclose(estimate['transform'],params.get('overlay',[]),atol=1e-5),
+                    '墙线或轨迹支持不足，请改用地标')
+            t=np.array(estimate['transform'])
+        elif params.get('pairs'):
             t=matching.landmarks(params['pairs'])
         else:
             require(geo.get('verified') and geo['error']<=.18 and geo['yaw_error']<=5,
@@ -199,7 +207,7 @@ class Store:
         options=matching.propose(old,read(job/'observations.json'),t,raw,aligned,
                                  lambda i:self.picture(doc,i))
         data=dict(base=doc['version'],batch=batch,options=options,transform=t.tolist(),pairs=params.get('pairs',[]),
-                  source=status['sha'],area=int(checked(str(params.get('area',1)),r'[01]')),walk=status.get('walk',False))
+                  revision=status.get('revision',0),source=status['sha'],area=int(checked(str(params.get('area',1)),r'[01]')),walk=status.get('walk',False))
         key=sha(encode(data))
         write(job/('proposal-'+key+'.json'),data)
         return dict(data,key=key,prior=[{k:o.get(k) for k in ('uid','name','id','xyz','evidence')} for o in old])
@@ -235,6 +243,8 @@ class Store:
                 review=read(job/('proposal-'+key+'.json'))
                 status=read(job/'status.json')
                 require(sha(encode(review))==key and review['base']==base and status['sha']==review['source']
+                        and status.get('revision',0)==review.get('revision',0)
+                        and not (job/'process-request.json').exists()
                         and status['state'] in ('done','partial'),'审核内容已变化')
                 require(params.get('confirmed') is True,'请确认配准与更新范围')
                 choices=params['choices']

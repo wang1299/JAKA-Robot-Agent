@@ -5,7 +5,7 @@
   if (!$("life-open")) return;
   const api="/api/mapping/life/";
   const labels={seen:"位置未变",new:"新增",moved:"移动",missing:"疑似消失",base:"初始记录",uncertain:"相似物体待核对"};
-  const stages={receiving:"同步原件",queued:"排队中",building:"BoxFusion 融合",reconstructing:"点云与漫游重建",downloading:"取回结果",
+  const stages={manual:"分阶段处理",receiving:"同步原件",queued:"排队中",building:"BoxFusion 融合",reconstructing:"点云与漫游重建",downloading:"取回结果",
     failed:"推理失败",done:"待审核",partial:"部分完成"};
   const tabs=["当前地图","实时更新","更新审核","版本历史","版本对比","采集记录","物体记忆"];
   let info,page=0,busy=false,epoch=0,latest="",lastCheck=0;
@@ -169,7 +169,7 @@
       box("lv-tools",color,original,pose)));
     return go(0);
   }
-  async function align(s){
+  async function align(s,overlay=null){
     page=-1;
     const base=info.current,area=pick([["1","室内"],["0","室外"]]);
     const geo=s.registration, ok=geo.verified && geo.error<=.18 && geo.yaw_error<=5;
@@ -209,11 +209,12 @@
     });
     body.replaceChildren(card(box("lv-row",el("h2","核对空间位置"),area),
       note("轨迹位置误差 P95 "+geo.error+" m · 航向误差 "+geo.yaw_error+"°"),
-      note(ok?"底盘图和轨迹校验通过，可直接生成候选。也可手动选择地标。":"请依次在左右图点击同一个墙角，再选另一对相距至少 1.5 米的地标。建议选三对。"),
+      note(overlay?"请确认建图处理页上核对过的墙线叠加，仅用于生成审核候选。选取地标后优先使用地标。":ok?"底盘图和轨迹校验通过，可直接生成候选。也可手动选择地标。":"请依次在左右图点击同一个墙角，再选另一对相距至少 1.5 米的地标。建议选三对。"),
       grid,counter,box("lv-tools",btn("撤销一组",()=>{pairs.pop();refresh()}),btn("生成审核候选",async()=>{
         if(pairs.some(p=>p.length!==2))throw Error("请先完成地标配对");
         busy=true;msg.textContent="核验深度与历史位置…";
-        const d=await call("review",{batch:s.batch,base,area:+area.value,pairs});
+        const d=await call("review",{batch:s.batch,base,area:+area.value,pairs,
+          confirm_overlay:!!overlay&&!pairs.length,overlay});
         msg.textContent="";review(d);
       },"primary"))));
   }
@@ -302,6 +303,18 @@
     panel.style.top=document.querySelector(".mast").getBoundingClientRect().bottom+"px";
     panel.hidden=false;safe(()=>show(n));
   }
+  window.addEventListener("process-review",event=>{
+    const d=event.detail;
+    panel.style.top=document.querySelector(".mast").getBoundingClientRect().bottom+"px";
+    panel.hidden=false;
+    safe(async()=>{
+      info=await call("status");
+      if(d.base!==info.current)throw Error("当前地图已变化，请重新核对");
+      const s=info.scans.find(x=>x.batch===d.batch);
+      if(!s||s.included||!["done","partial"].includes(s.state))throw Error("处理状态已变化，请刷新");
+      await align(s,d.overlay);
+    });
+  });
   panel.addEventListener("keydown",e=>{if(e.key==="Escape")close();e.stopPropagation()});
   window.addEventListener("workspace-change",close);
   $("life-open").onclick=$("life-scene").onclick=()=>open();
@@ -322,11 +335,12 @@
   }
   window.addEventListener("mapping-state",renderStatus);
   async function watch(){
-    if(document.hidden || busy)return;
+    if(document.hidden || busy || (panel.hidden&&document.body.dataset.mode==="process"))return;
     if(!panel.hidden){if(page===1)await safe(()=>show(1));return}
     if(latest && Date.now()-lastCheck<12000 && state.status!=="recording")return;
     try{
       const d=await call("status");lastCheck=Date.now();recent=d;renderStatus();
+      window.dispatchEvent(new CustomEvent("process-settings",{detail:d.mode}));
       $("life-open").hidden=$("life-scene").hidden=false;
       $("life-open").textContent="版本 · "+d.current;
       if(latest && latest!==d.current)window.dispatchEvent(new CustomEvent("atlas-new",{detail:d.current}));
