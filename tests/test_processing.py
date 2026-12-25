@@ -52,6 +52,51 @@ class PipelineTest(unittest.TestCase):
         np.testing.assert_allclose(v[:,:3],points,atol=0.0001)
         np.testing.assert_array_equal(v[:,3:],rows[:,6:])
 
+    def test_separate_preview_and_full_cloud(self):
+        self.do("auto")
+        pipeline.run(self.archive.root,B,self.fake)
+        self.sync.scan(self.raw.parent,False)
+        f=self.raw.parent/"manifest.json"
+        doc=read(f)
+        doc["occupancy_grid"].update(width=64,height=64)
+        write(f,doc)
+        job=read(self.job/"status.json")
+        from jaka_robot.mapping.lifemap.results import artifact
+        p=artifact(self.job,job,"box","observations.json")
+        write(p,[dict(id="12",name="杯子",xyz=[.3,.4,1.2],evidence=[dict(frame=1,box=[1,2,3,4])])])
+        original=self.s.pointer.read_bytes()
+        def get(part):
+            return self.web.get("draft/"+B+"/"+part)[0]
+        scene=json.loads(get("scene"))
+        self.assertEqual(scene["objects"][0]["id"],"#12")
+        self.assertEqual(scene["objects"][0]["xyz"],[.3,.4,1.2])
+        self.assertEqual(scene["frames"],3)
+        self.assertEqual(get("raw.png"),(self.raw.parent/"map.png").read_bytes())
+        self.assertEqual(get("rgb/1.jpg"),(self.raw/"rgb/3.0.jpg").read_bytes())
+        self.assertEqual(get("depth_preview/1.jpg"),(self.raw/"depth_preview/3.0.jpg").read_bytes())
+        self.assertEqual(scene["sessions"][0]["captures"][1]["xy"],[.1,0])
+        model=scene["model"]
+        total=0
+        from jaka_robot.mapping.lifemap.tiles import decode
+        for i,tile in enumerate(job["tiles"]):
+            buf=get("tile/"+model["tileVersion"]+"/"+str(i))
+            points,colors=decode(buf,model)
+            raw=np.fromfile(self.job/tile["key"],dtype="<f4").reshape(-1,6)
+            np.testing.assert_allclose(points,raw[:,:3],atol=.00101)
+            np.testing.assert_array_equal(colors,raw[:,3:])
+            total+=len(points)
+        self.assertEqual(total,model["vertices"])
+        self.assertTrue(total>0)
+        self.assertEqual(self.s.pointer.read_bytes(),original)
+        self.assertEqual(self.s.scene("V1.0")["frames"],1)
+        with self.assertRaises(ValueError):get("tile/"+"0"*64+"/0")
+        with self.assertRaises(FileNotFoundError):get("rgb/../1.jpg")
+        write(self.job/job["tiles"][0]["key"],b"bad chunk")
+        with self.assertRaises(ValueError):get("tile/"+model["tileVersion"]+"/0")
+        job["stages"]["box"]["available"]=False
+        write(self.job/"status.json",job)
+        with self.assertRaises(ValueError):get("scene")
+
     def test_manual_then_auto(self):
         self.assertEqual(self.web.status()["scans"][0]["state"],"manual")
         self.do("finish")
@@ -121,3 +166,24 @@ class PipelineTest(unittest.TestCase):
         self.assertLess(fit["stable"],100)
         self.assertGreater(fit["after"],fit["before"])
         self.assertTrue(np.allclose(fit["transform"],matrix(1,2,.1),atol=.02))
+
+    def test_unknown_area_and_degenerate_wall(self):
+        from jaka_robot.mapping.lifemap.matching import matrix
+        rng=np.random.default_rng(99)
+        xy=rng.uniform(-3,3,size=(850,2))
+        src=np.repeat(np.eye(4)[None],90,axis=0)
+        src[:,:2,3]=xy[:90]
+        ref=matrix(.1,.2,.02)@src
+        ref[27:46]=matrix(-2,1,.5)@ref[27:46]
+        old=registration.project(xy,[.1,.2,.02])
+        enlarged=np.vstack([xy,xy[:300]+12])
+        result=registration.fit(old,enlarged,ref,src,matrix(0,0,0),lambda p:p[:,0]<5)
+        self.assertLess(result["shared"],result["held"])
+        self.assertLess(result["after"],result["shared_after"])
+        self.assertLess(result["median_cm"],.1)
+        self.assertTrue(result["qualified"])
+        with self.assertRaises(ValueError):
+            registration.fit(old,enlarged,ref,src,matrix(0,0,0),lambda p:p[:,0]>40)
+        straight=np.c_[np.arange(500)*.02,np.zeros(500)]
+        result=registration.fit(straight,straight,src,src,matrix(0,0,0))
+        self.assertFalse(result["qualified"])

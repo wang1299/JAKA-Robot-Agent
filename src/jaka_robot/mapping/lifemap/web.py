@@ -12,7 +12,7 @@ import numpy as np
 from .common import BATCH, VERSION, HEX, checked, digest, encode, read, rows, require, write
 from .store import Store
 from .sync import Sync
-from . import pipeline, results
+from . import draft, pipeline, results
 
 
 def compact_cloud(points):
@@ -47,6 +47,7 @@ class Service:
             item={k:v for k,v in status.items() if k!='tiles'}
             item['batch']=batch.name
             item['included']=batch.name in published
+            item['can_preview']=draft.available(status)
             item['pending']=(job/'process-request.json').exists()
             item['finished']=(job/'finished.png').is_file()
             if (job/'settings.json').exists():
@@ -77,6 +78,17 @@ class Service:
             return encode(d),'application/json; charset=utf-8'
         if key=='status':
             return json_result(self.status())
+        m=re.fullmatch(r'draft/('+BATCH+r')/(scene|raw\.png|map\.png|(rgb|depth_preview)/(\d+)\.jpg|tile/('+HEX+r')/(\d+))',key)
+        if m:
+            name,part,kind,index,version,tile=m.groups()
+            if part=='scene':
+                return json_result(draft.scene(s,name))
+            if version:
+                return draft.chunk(s,name,version,int(tile)),'application/octet-stream'
+            if kind:
+                return draft.picture(s,name,kind,int(index)),'image/jpeg'
+            file=s.batch(name)/'map.png' if part=='raw.png' else s.directory(name)/'finished.png'
+            return file.read_bytes(),'image/png'
         m=re.fullmatch(r'baseline/(frame|rgb|depth|depth_preview)/(\d+)',key)
         if m:
             kind,num=m[1],int(m[2])
@@ -142,11 +154,12 @@ class Service:
             if part=='alignment':
                 from .registration import suggestion
                 geo=read(job/'aligned.json')['registration']
+                base=s.head()
                 try:
-                    fit=suggestion(s,name,s.head())
+                    fit=suggestion(s,name,base)
                 except (ImportError,ValueError,OSError,KeyError) as exc:
                     fit=dict(error=str(exc)[:96])
-                return json_result(dict(raw=geo,fit=fit,base=s.head()))
+                return json_result(dict(raw=geo,fit=fit,base=base))
             if part in ('cloud','quick-cloud','objects','sahi'):
                 status=read(job/'status.json')
                 if part=='objects':
@@ -267,7 +280,7 @@ def handle(handler,key,post=False):
         handler.send_json(result)
     elif key.endswith('/walk') and mime.startswith('text/html'):
         handler.send_data(data,mime,embed_tour=True)
-    elif key.startswith('tile/') or key.endswith('/cloud'):
+    elif key.startswith('tile/') or '/tile/' in key or key.endswith('/cloud'):
         handler.send_cloud(data,mime)
     else:
         handler.send_data(data,mime)

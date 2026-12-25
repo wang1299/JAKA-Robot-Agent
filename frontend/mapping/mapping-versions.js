@@ -131,6 +131,9 @@
       if(s.error||s.note)a.append(el("p",s.error||s.note,"lv-warn"));
       const actions=box("lv-tools");
       if(n)actions.append(btn("逐帧查看",()=>frames(s)));
+      if(s.can_preview)actions.append(btn("预览本批地图",()=>{
+        close();window.dispatchEvent(new CustomEvent("atlas-view",{detail:{draft:s.batch}}));
+      }));
       if(s.walk)actions.append(link("增量漫游 ↗",path(s.batch)+"walk"));
       if(["failed","partial"].includes(s.state))actions.append(btn("重试推理",async()=>{await call("retry",{batch:s.batch});await show(1)}));
       if(!done && ["done","partial"].includes(s.state))actions.append(btn("核对与发布",()=>align(s),"primary"));

@@ -21,6 +21,64 @@
     if (pending || !open()) return;
     pending = requestAnimationFrame(() => { pending = 0; draw(); });
   }
+  // Render the previous map in the scan's frame. The inverse SE(2) is for
+  // display only. Never assign permanent IDs or infer a deletion on this view.
+  async function compareScan() {
+    if(!draft || !scene)return;
+    const toggle=$("atlas-overlay"), seq=++overlayRequest;
+    if(overlay){
+      $("room-source").textContent=overlay.original;
+      overlay=null;toggle.setAttribute("aria-pressed","false");schedule();return;
+    }
+    toggle.disabled=true;
+    const label=$("room-source"),original=label.textContent;
+    label.textContent="正在核对新旧地图的墙线…";
+    try {
+      const {fit,base}=await (await get(life+"batch/"+draft+"/alignment")).json();
+      if(seq!==overlayRequest)return;
+      if(!fit.qualified)throw Error("配准证据不足，需在“配准与发布”中核对地标");
+      const path=life+base+"/";
+      const prior=await (await get(path+"scene")).json();
+      if(seq!==overlayRequest)return;
+      const t=fit.transform, a=t[0][0],b=t[1][0];
+      const inverse=([x,y,z])=>[a*(x-t[0][3])+b*(y-t[1][3]),-b*(x-t[0][3])+a*(y-t[1][3]),z??.12];
+      // Clip old markers to the same bounds as the cropped wall layer. Otherwise
+      // the corridor appears as isolated rings floating outside an indoor scan.
+      const g=scene.plan, points=prior.objects.filter(o=>o.xyz).map(o=>inverse(o.xyz))
+        .filter(([x,y])=>!g.width || !g.height || (
+          x>=g.origin_x && x<g.origin_x+g.width*g.resolution &&
+          y>=g.origin_y && y<g.origin_y+g.height*g.resolution));
+      let walls;
+      if(view==="map"){
+        const im=new Image();im.src=path+"raw.png";await im.decode();
+        if(seq!==overlayRequest)return;
+        // Crop before reading pixels: only keep the viewport of this scan.
+        walls=document.createElement("canvas");
+        walls.width=picture.width*3;walls.height=picture.height*3;
+        const pen=walls.getContext("2d"),r=3/g.resolution,m=prior.plan;
+        pen.imageSmoothingEnabled=false;
+        pen.translate(-g.origin_x*r,walls.height+g.origin_y*r);
+        pen.scale(r,-r);
+        pen.rotate(-Math.atan2(b,a));
+        pen.translate(m.origin_x-t[0][3],m.origin_y-t[1][3]+im.height*m.resolution);
+        pen.scale(m.resolution,-m.resolution);
+        pen.drawImage(im,0,0);
+        const pixels=pen.getImageData(0,0,walls.width,walls.height), v=pixels.data;
+        for(let i=0;i<v.length;i+=4){
+          if(!v[i+3]||v[i]>=60){v[i+3]=0;continue}
+          v[i]=137;v[i+1]=66;v[i+2]=215;v[i+3]=196;
+        }
+        pen.putImageData(pixels,0,0);
+      }
+      overlay={original,walls,points};
+      toggle.setAttribute("aria-pressed","true");
+      label.textContent="紫色"+(walls?"墙线和":"")+"空心圈为 "+base+" · 本批为实心点 · 仅供核对";
+      schedule();
+    }catch(e){
+      if(seq===overlayRequest)label.textContent=e.message||"对比加载失败";
+    }finally{if(seq===overlayRequest)toggle.disabled=false}
+  }
+  if($("atlas-overlay"))$("atlas-overlay").onclick=compareScan;
   function fit() {
     zoom = 1;
     offset = [0,0];
@@ -32,6 +90,51 @@
   const offline = window.mappingArchive;
   let requestedBatch = "", source = "", scope = "", finish = true;
   let loading, pinned="", comparison="", assets="", locateUid="";
+  const life="/api/mapping/life/", chooser=$("atlas-source");
+  let draft="", overlay=null, overlayRequest=0;
+  function versionMenu(info) {
+    if(!chooser)return;
+    const drafts=info.scans.filter(s=>s.can_preview && s.sealed);
+    const options=[new Option("正式地图 · "+info.current,"")];
+    for (const s of drafts) {
+      // Batch IDs are UTC. Show the same UTC+8 clock as the evidence photos.
+      const id=s.batch;
+      const stamp=Date.UTC(+id.slice(0,4),+id.slice(4,6)-1,+id.slice(6,8),+id.slice(9,11)+8,+id.slice(11,13));
+      const date=Number.isFinite(stamp)?new Date(stamp).toISOString().slice(5,16).replace("T"," "):id;
+      const title=(s.included?"已收录批次":s===drafts[0]?"最新预览":"批次预览")+" · "+date+" · "+s.frames+" 帧";
+      const item=new Option(title,"draft/"+s.batch);item.title=s.batch;options.push(item);
+    }
+    for(const v of info.versions) if(v.version!==info.current || pinned===v.version)
+      options.push(new Option((v.version===info.current?"固定版本":"历史地图")+" · "+v.version,v.version));
+    const key=draft?"draft/"+draft:pinned;
+    if(key&&!options.some(o=>o.value===key))options.push(new Option("批次未就绪 · 请刷新",key));
+    chooser.hidden=false;
+    chooser.replaceChildren(...options);
+    chooser.value=key;
+    chooser.dataset.draft=String(!!draft);
+    chooser.title=draft?"独立预览 · "+draft:"选择正式版本或建图批次";
+  }
+  function switchScene(detail) {
+    if(!open() && (!$("drive-end").hidden || ($("drive-profile").disabled && !$("drive-start").hidden))) {
+      if(typeof toast==="function")toast("请先结束控制，再切换地图");
+      return;
+    }
+    locateUid=detail.uid||"";
+    scope="";selectedExample="";scan=null;
+    $("room-query").value="";
+    draft=detail.draft||"";pinned=detail.version||"";comparison=detail.compare||"";
+    requestedBatch="combined";scene=null;
+    view=detail.view||"map";
+    if(!open())desk.setMode("indoor");
+    else return load(view,true);
+  }
+  if(chooser)chooser.onchange=()=>{
+    const key=chooser.value;
+    return switchScene(key.startsWith("draft/")?{draft:key.slice(6),view}:{version:key,view});
+  };
+  if($("atlas-align"))$("atlas-align").onclick=()=>{
+    if(draft)window.dispatchEvent(new CustomEvent("inspect-registration",{detail:draft}));
+  };
   const tileCache=new Map();
   function cacheTile(key,data) {
     tileCache.delete(key);
@@ -46,11 +149,13 @@
     async function worker() {
       while(index<entries.length) {
         const tile=entries[index++],count=tile.vertices;
-        let data=tileCache.get(tile.sha256);
+        const local=tile.index!=null;
+        const key=local?model.tileVersion+"/"+tile.index:tile.sha256;
+        let data=tileCache.get(key);
         if(!data) {
-          data=await downloadCloud("/api/mapping/life/tile/"+tile.sha256,tile,signal,true);
+          data=await downloadCloud((local?assets+"/tile/":life+"tile/")+key,tile,signal,true);
           if (signal.aborted) return;
-          cacheTile(tile.sha256,data);
+          cacheTile(key,data);
         }
         if (signal.aborted) return;
         pos.set(new Int16Array(data,0,count*3),cursor);
@@ -86,7 +191,7 @@
   }
   async function downloadCloud(path, model, signal, quiet=false) {
     if (offline) return (await offline.read(path)).arrayBuffer();
-    let bytes, received=0, tag=model ? '"'+model.sha256+'"' : "";
+    let bytes, received=0, tag=model?.sha256 ? '"'+model.sha256+'"' : "";
     const mismatch="点云版本与当前地图不一致，请点击刷新";
     for (let attempt=0; attempt<3; ++attempt) {
       if (signal.aborted) throw signal.reason;
@@ -152,6 +257,14 @@
     const request = ++epoch;
     loading?.abort();
     loading=new AbortController();
+    overlay=null;++overlayRequest;
+    if($("atlas-overlay")){
+      $("atlas-overlay").hidden=$("atlas-align").hidden=true;
+      $("atlas-overlay").setAttribute("aria-pressed","false");
+      $("atlas-overlay").disabled=false;
+    }
+    if($("life-return"))$("life-return").hidden=true;
+    if($("life-scene"))$("life-scene").textContent="版本与更新";
     const carry=selectedExample==="online" && scan && !requestedBatch;
     const oldPage=page;
     const oldView=view;
@@ -183,30 +296,44 @@
     try {
       let room, image;
       {
-        const choices = await (await get(products+"list")).json();
+        const [choices,info] = await Promise.all([
+          get(products+"list").then(r=>r.json()),
+          !offline && chooser ? get(life+"status").then(r=>r.json()).catch(()=>null) : null
+        ]);
         if(request!==epoch) return;
+        if(info)versionMenu(info);
+        if(draft && info && !info.scans.some(s=>s.batch===draft && s.can_preview && s.sealed))
+          throw Error("本批拟物体尚未就绪，请刷新或切换至正式地图");
         const sel = $("room-batch");
         const value = requestedBatch || sel.value;
         requestedBatch="";
         sel.replaceChildren(...choices.map(c=>new Option(c.title,c.id)));
         if (choices.some(c=>c.id===value)) sel.value=value;
-        source=three ? (choices.some(c=>c.id==="combined")?"combined":"") : sel.value;
+        source=draft?"draft":three ? (choices.some(c=>c.id==="combined")?"combined":"") : sel.value;
         if ($("room-tour")) $("room-tour").hidden = !!offline || source!=="combined" ||
           !choices.some(c=>c.id==="combined" && c.tour===true);
-        sel.hidden=three || choices.length<2;
+        sel.hidden=!!draft || !!pinned || three || choices.length<2;
+        if($("atlas-align"))$("atlas-align").hidden=!draft || !info?.scans.some(s=>s.batch===draft && !s.included);
       }
       if (source) {
         const requested=source==="combined" && pinned;
-        const path=requested?"/api/mapping/life/"+pinned+(comparison?"/compare/"+comparison:""):products+source;
+        const path=draft?life+"draft/"+draft:requested?life+pinned+(comparison?"/compare/"+comparison:""):products+source;
         room=await (await get(path+"/scene")).json();
         if (request!==epoch) return;
-        assets=room.version?"/api/mapping/life/"+room.version:products+source;
-        if($("life-return")) $("life-return").hidden=!requested;
+        assets=room.version?life+room.version:path;
+        if($("life-return")) $("life-return").hidden=!requested || !comparison;
+        if($("room-tour")){
+          $("room-tour").href=draft?life+"batch/"+draft+"/walk":"/mapping-tour";
+          $("room-tour").textContent=draft?"本批漫游 ↗":"进入漫游 ↗";
+          $("room-tour").title=draft?"打开本次扫描的三维漫游":"打开基线三维漫游";
+          if(draft)$("room-tour").hidden=!room.walk;
+        }
         if ($("life-scene") && room.version) {
-          $("life-scene").textContent=room.version+(comparison?" 对比 "+comparison:" · 版本与更新");
+          $("life-scene").textContent=comparison?room.version+" 对比 "+comparison:"版本与更新";
           if ($("room-tour") && room.version!=="V1.0") $("room-tour").textContent="基线漫游 ↗";
         }
         if(request!==epoch) return;
+        if (draft && three && !room.model) throw Error("本批点云尚未就绪，可先查看二维地图");
         if (three && !room.model) source="";
       }
       if (!source) {
@@ -225,7 +352,8 @@
         $("room-full").hidden=!!offline || !!source;
       }
       if (!three) {
-        $("room-finish").hidden=!source;
+        if(draft && !room.finished)finish=false;
+        $("room-finish").hidden=!source || (!!draft && !room.finished);
         $("room-finish").setAttribute("aria-pressed",String(finish));
         $("room-finish").textContent=finish?"已修整 · 看原图":"原图 · 自动修整";
         image=new Image();
@@ -237,11 +365,21 @@
       if(request!==epoch) return;
       scene=room;
       picture=image;
-      $("scene-id").textContent=source==="combined"?"室外 + 室内":three?"室内 · "+room.title:room.title;
+      if(!offline && open() && (draft || location.hash.startsWith("#preview="))){
+        history.replaceState(history.state,"",draft?"#preview="+draft:"#objects");
+      }
+      if($("atlas-overlay"))$("atlas-overlay").hidden=!draft;
+      $("scene-id").textContent=source==="combined"?"室外 + 室内":three&&!draft?"室内 · "+room.title:room.title;
       $("room-count").textContent=room.objects.length+" 个物体 · "+room.frames+(source||three?" 组 RGB-D":" 张照片");
       $("scene-id").title=room.sessions?.[1]?.batch_id || room.title;
       $("room-help").textContent=three?"拖动旋转 · 滚轮缩放":source==="combined"?"室外 "+totals(0)+" 组 · 室内 "+totals(1)+" 组":"拖动平移 · 滚轮缩放";
       $("room-source").textContent=three?(source?(room.model.vertices/10000).toFixed(1)+" 万点 · 拖动旋转 · Shift 拖动平移":"历史点云 · 仅查看"):!source?"走廊底图":finish?"修整展示图 · 灰色为未知区域":"原始 SLAM · 仅查看";
+      if(draft){
+        $("room-count").textContent=room.objects.length+" 条记录 · "+room.frames+" 组 RGB-D";
+        $("room-help").textContent="批次坐标 · 处理版本 "+room.run;
+        $("room-browse").hidden=false;
+        $("room-source").textContent="独立预览 · "+(three?room.model.vertices.toLocaleString()+" 点 · Shift 拖动平移":(finish?"修整图":"原始图")+" · 仅本批数据");
+      }
       if (!three || cloud) message("");
       if (!preserve || oldView!==view) fit();
       if (carry && !liveResults()) {selectedExample="";scope="";}
@@ -301,6 +439,7 @@
     $("rescan-stop").disabled=!scan?.handle || scan.stopping;
     queryBox.disabled=threshold.disabled=busy;
     $("room-batch").disabled=busy;
+    if(chooser)chooser.disabled=busy;
     if(canSearch()) $("rescan-start").textContent="SAHI 重搜 · "+(scope==="outside"?"室外":scope==="inside"?"室内":"全部")+" "+scopeFrames()+" 帧";
   }
   function scanStatus(task,text) {
@@ -426,7 +565,7 @@
     rows=pool.filter(o=>inScope(o) && (online || matches(o)));
     if (online) rows.sort((a,b)=>b.score-a.score);
     list.replaceChildren();
-    $("room-total").textContent=(online||three&&selectedExample?"待核实 · ":"已建图 · ")+rows.length;
+    $("room-total").textContent=(draft?"本批记录 · ":online||three&&selectedExample?"待核实 · ":"已建图 · ")+rows.length;
     const hint=$("room-description");
     hint.dataset.live=String(!!online && !scan.error);
     hint.textContent=online?scan.text:"";
@@ -758,6 +897,15 @@
       }
       ctx.drawImage(picture,cx+(plan.origin_x-center[0])*s,cy+(center[1]-plan.origin_y-picture.height*m)*s,
                     picture.width*m*s,picture.height*m*s);
+      if(overlay?.walls) ctx.drawImage(overlay.walls,cx+(plan.origin_x-center[0])*s,
+        cy+(center[1]-plan.origin_y-picture.height*m)*s,picture.width*m*s,picture.height*m*s);
+    }
+    if(overlay){
+      ctx.strokeStyle="#843bce";ctx.lineWidth=2;
+      for(const point of overlay.points){
+        const [u,v]=projected(point);
+        ctx.beginPath();ctx.arc(cx+s*u,cy+s*v,6,0,Math.PI*2);ctx.stroke();
+      }
     }
     ctx.font = '600 13px "Microsoft YaHei",sans-serif';
     hits = [];
@@ -788,7 +936,7 @@
         ctx.fillStyle="#ffc06042";ctx.fill();
       }
       ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);
-      ctx.fillStyle=scene.compare?({new:"#12a368",moved:"#ec8414",missing:"#db3e46"}[o.change]||"#8f9ca7"):active?"#ef9308":liveResults()?"#7951bc":o.session?"#1264a5":"#008277";
+      ctx.fillStyle=scene.compare?({new:"#12a368",moved:"#ec8414",missing:"#db3e46"}[o.change]||"#8f9ca7"):active?"#ef9308":liveResults()?"#7951bc":draft?"#008277":o.session?"#1264a5":"#008277";
       ctx.fill();ctx.lineWidth=active?2:1.6;ctx.strokeStyle=active?"#fff4cc":"#ffffff";ctx.stroke();
     }
     for (const {l,t,width,tag,active} of labels.reverse()) {
@@ -877,7 +1025,7 @@
     const {frame,date,xy}=frames[n];
     captureIndex.max=frames.length;
     captureIndex.value=n+1;
-    $("capture-label").textContent="室内采集帧 · "+(n+1)+" / "+frames.length;
+    $("capture-label").textContent=(draft?"本批":"室内")+"采集帧 · "+(n+1)+" / "+frames.length;
     $("capture-info").textContent=part.batch_id+" · "+date+" · X "+xy[0].toFixed(2)+"   Y "+xy[1].toFixed(2)+" m";
     $("capture-prev").disabled=n===0;
     $("capture-next").disabled=n===frames.length-1;
@@ -899,14 +1047,14 @@
     if (e.key==="ArrowRight") $("capture-next").click();
   };
   for (const el of document.querySelectorAll("[data-scene]")) el.onclick=()=>load(el.dataset.scene);
-  window.addEventListener("atlas-view",e=>{
-    locateUid=e.detail.uid||"";
-    scope="";selectedExample="";
-    $("room-query").value="";
-    pinned=e.detail.version||""; comparison=e.detail.compare||"";
-    requestedBatch="combined";scan=null;
-    load(e.detail.view||"map",true);
-  });
+  window.addEventListener("atlas-view",e=>switchScene(e.detail));
+  function previewLink(){
+    const match=/^#preview=(\d{8}-\d{6}-[a-f0-9]{6})$/.exec(location.hash);
+    if(match && !offline)switchScene({draft:match[1]});
+    else if(location.hash==="#objects" && !offline)switchScene({});
+  }
+  window.addEventListener("DOMContentLoaded",previewLink);
+  window.addEventListener("hashchange",previewLink);
   window.addEventListener("atlas-new",()=>{
     if(!pinned && document.body.dataset.mode==="indoor" && source==="combined" && !scan?.busy)load(view,true);
   });

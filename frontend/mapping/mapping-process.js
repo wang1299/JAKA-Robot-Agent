@@ -113,6 +113,10 @@
     chosen=id("batch").value;batch=data.scans.find(s=>s.batch===chosen);choose("finish");refresh(true);
   };
   id("refresh").onclick=()=>refresh(true);
+  window.addEventListener("inspect-registration",e=>{
+    chosen=e.detail;active="review";signature="";
+    desk.setMode("process");
+  });
   id("all").onclick=()=>submit("auto");
   let modeSaving=false;
   window.addEventListener("process-settings",e=>{
@@ -164,6 +168,9 @@
       }return;
     }
     if(k==="review")return registration(ix,url,s);
+    if((k==="box"||k==="cloud") && s.can_preview && e?.available)
+      opt.append(button(k==="box"?"预览拟物体地图":"查看完整点云",()=>
+        window.dispatchEvent(new CustomEvent("atlas-view",{detail:{draft:s.batch,view:k==="box"?"map":"three"}}))));
     if(k==="box"){
       opt.append(node("span","建模方式"),pick({adaptive:"自适应关键帧",full:"全帧精细"},strategy,v=>{strategy=v}));
       hint(e?.total?"本轮使用 "+e.total+" / "+n+" 帧。按时间戳回查原图，模型命名完成后展示结果。":"自适应模式跳过相近视角，可能减少小物体观测。点云、漫游和补检均使用全帧。");
@@ -191,6 +198,7 @@
       if(!res.ok)throw Error("未能加载点云");
       const buf=await res.arrayBuffer();if(ix!==seq)return;
       const points=unpack(buf);
+      const actions=Array.from(opt.children);
       cloud(points,ix,e.points);
       if(points.length/6<Math.min(e.points,60000)){
         const full=button("高密度预览",async()=>{
@@ -200,7 +208,7 @@
             if(!dense.ok)throw Error();
             const all=await dense.arrayBuffer();
             if(ix!==seq)return;
-            opt.replaceChildren();cloud(new Float32Array(all),ix,e.points);
+            opt.replaceChildren(...actions);cloud(new Float32Array(all),ix,e.points);
           }catch{full.disabled=false;full.textContent="重试高密度预览"}
         });
         opt.append(full);
@@ -318,11 +326,14 @@
     }
     stage.replaceChildren(c,node("span","黑色为基线 · 青绿为新扫描","pp-float"));plot();
     opt.append(pick(fit.transform?{fit:"墙线精配准",raw:"原始配准"}:{raw:"原始配准"},null,v=>{refined=v==="fit";plot()}),slider(0,100,90,v=>{alpha=v/100;plot()}));
-    hint("原轨迹 P95 偏差 "+raw.error+" m / "+raw.yaw_error+"° · "+(fit.error||("稳定观测 "+fit.stable+"/"+fit.total+"，验证区墙线 15 cm 内匹配率 "+fit.before+"% → "+fit.after+"%。请核对墙角与门洞，重复墙面可能错配。")));
+    hint("原轨迹 P95 "+raw.error+" m / "+raw.yaw_error+"° · "+(fit.error||(
+      "稳定帧 "+fit.stable+"/"+fit.total+" · 验证墙线 15 cm 内 "+fit.before+"% → "+fit.after+"% · 共同区域 "+
+      fit.shared+"/"+fit.held+" 点，匹配 "+fit.shared_before+"% → "+fit.shared_after+"%，中位距离 "+
+      fit.median_before_cm+" → "+fit.median_cm+" cm。"+(fit.qualified?"请核对墙角和门洞。":"请改用手动地标。"))));
     if(!canReview()){opt.append(node("span","等待拟物体和点云取回后审核"));return}
     const review=overlay=>window.dispatchEvent(new CustomEvent("process-review",{detail:{batch:s.batch,base:stats.base,overlay}}));
     opt.append(button("手动地标与审核",()=>review(null)));
-    if(fit.after>=50&&fit.stable>=.6*fit.total)opt.append(button("核对精配准",()=>{
+    if(fit.qualified)opt.append(button("核对精配准",()=>{
       if(!refined)return message("请先切回墙线精配准预览",true);
       if(confirm("请核实墙线、墙角与门洞重合。仅生成候选，仍需逐项审核，是否继续？"))review(fit.transform);
     }));

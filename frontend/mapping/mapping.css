@@ -566,6 +566,15 @@ body[data-mode=indoor]:has([data-scene=three][aria-pressed=true]) .room-view { b
 }
 
 #room-browse { pointer-events:auto; font-size:12px; font-weight:600; color:#007568; border:0; background:#e3f6f1; padding:4px 8px; border-radius:5px }
+#atlas-source {min-width:130px;max-width:clamp(170px,21vw,310px);font-size:13px;font-weight:600;color:#00695e;background-color:#f2fbf9;border-color:#95d5ca}
+#atlas-source[data-draft=true] {color:#854907;background-color:#fff8e8;border-color:#eac681}
+#atlas-overlay[aria-pressed=true] {color:#6c37bf;background:#f4edff;border-color:#c6aff5}
+#indoor:has(#atlas-source:not([hidden])) {grid-template-rows:auto minmax(0,1fr)}
+#indoor .room-bar {min-height:var(--tool);flex-wrap:wrap;padding-block:5px;row-gap:4px}
+#indoor .room-bar > * {white-space:nowrap}
+#indoor .room-bar [hidden] {display:none!important}
+@media(max-width:1250px){#indoor .room-bar {gap:4px;padding-inline:7px} #indoor .room-bar .button {padding-inline:7px;font-size:12px} #scene-id{display:none}}
+@media(max-width:760px){#atlas-source{max-width:49vw;font-size:11px} #indoor .room-bar {min-height:38px} .room-meta {flex-wrap:wrap;gap:5px}}
 #capture-dialog { width:min(94vw,1390px); border:none; border-radius:14px; color:var(--ink); padding:16px }
 #capture-dialog::backdrop { background:#041522b8 }
 .capture-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:14px 0 }

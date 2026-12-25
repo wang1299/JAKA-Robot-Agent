@@ -192,7 +192,7 @@ class Store:
             from .registration import suggestion
             require(not params.get('pairs'),"请选择一种配准方式")
             estimate=suggestion(self,batch,doc['version'])
-            require(estimate['after']>=50 and estimate['stable']>=.6*estimate['total']
+            require(estimate['qualified'] and estimate['after']>=50 and estimate['stable']>=.6*estimate['total']
                     and np.allclose(estimate['transform'],params.get('overlay',[]),atol=1e-5),
                     '墙线或轨迹支持不足，请改用地标')
             t=np.array(estimate['transform'])
